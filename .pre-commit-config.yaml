@@ -19,8 +19,9 @@ repos:
   # instruction or a stray credential in it should be caught by the
   # commit that introduces it rather than by the next morning's audit.
   #
-  # The rev is renovate-managed via the pre-commit manager enabled in
-  # renovate.json; expect bumps to arrive as pull requests.
+  # The rev is renovate-managed via the pre-commit manager, which the
+  # fleet preset that renovate.json extends enables; expect bumps to
+  # arrive as pull requests.
   #
   # Pinned by tag, like the actionlint and shellcheck hooks above and like
   # the rest of the fleet. A git tag is mutable, so a SHA would be the
