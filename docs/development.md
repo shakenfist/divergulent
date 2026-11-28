@@ -22,6 +22,20 @@ entries (`.github/workflows/unit-tests.yml`), which is what makes the
 hooks enforced rather than advisory: a commit made with `--no-verify`,
 or from a clone that never ran `pre-commit install`, is still checked.
 
+### Dependency updates
+
+Renovate does not run from a workflow in this repository. It runs
+centrally, from `shakenfist/development`'s fleet runner, over every
+repository in the organisation, and `renovate.json` extends that
+repository's `renovate-fleet` preset, which holds the shared policy: the
+schedule, the 3-day `minimumReleaseAge`, automerge off, the pre-commit
+manager and SHA pins for third-party actions. [The Renovate
+audit](https://github.com/shakenfist/development/blob/main/docs/audits/renovate.md)
+describes the runner, its cadence and the preset. `renovate.json`
+carries nothing beyond the preset. Do not add a per-repository Renovate
+workflow back: two Renovate instances over one repository race on branch
+creation.
+
 ### Merging
 
 Pull requests merge through a merge queue on `develop`, not with the
