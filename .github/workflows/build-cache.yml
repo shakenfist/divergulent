@@ -31,7 +31,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0  # setuptools_scm needs full history
 
@@ -52,7 +52,7 @@ jobs:
           sudo apt-get install -y -q python3 python3-venv python3-pip
 
       - name: Restore divergulent cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .divergulent-ci-cache
           key: divergulent-cache-${{ steps.release.outputs.codename }}-${{ github.run_id }}
@@ -69,7 +69,7 @@ jobs:
         run: tools/sign-bundle.sh "cache-bundle/cache-${{ steps.release.outputs.codename }}.json.gz"
 
       - name: Upload cache bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cache-bundle
           path: cache-bundle/
