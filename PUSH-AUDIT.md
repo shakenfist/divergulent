@@ -223,7 +223,7 @@ checker — so read the typing bullet as "new code carries
 hints", and treat a mypy rollout as its own change rather
 than something this audit can expect to already be clean.
 
-<!-- shared-block: comment-proportion v1 -->
+<!-- shared-block: comment-proportion v2 -->
 Comment proportion (shared block; do not edit -- the canonical
 copy lives in shakenfist/development at
 `templates/shared-blocks/comment-proportion.md`):
@@ -232,20 +232,36 @@ copy lives in shakenfist/development at
   cannot: the contract, the units, the failure modes, the reason a
   surprising choice is correct. Restating the code in prose is not
   documentation.
+- A comment describes the code as it is now. What a block replaced,
+  what was removed and which fix came when belong in the commit
+  message, not the comment.
+- The one exception is a previous mistake that must not be made
+  again and that the implementation does not make obvious. It is
+  written as the lesson ("do not X: Y happens"), not as the story
+  of learning it.
+- Measurements, figures, comparisons of alternatives and prose
+  about user-visible behaviour go stale in a comment: they belong
+  in `docs/`, the comment keeping the conclusion and a pointer.
+- When the code a comment describes changes, rewrite the comment to
+  fit. A paragraph appended to an existing comment is a finding.
 - Treat as candidates any added comment or docstring that is longer
   than the code it documents, and any comment block over roughly
   fifteen lines attached to a body under ten. These are candidates,
   not verdicts -- a subtle algorithm, a public API contract, or a
-  hard-won bug explanation can justify the length.
+  hard-won bug explanation can justify the length. In configuration
+  (a workflow, an action, an Ansible task) the commented code is
+  often one line, so the test is whether each sentence is still a
+  constraint on that line.
 - Where the length is not justified the finding is advisory, and
   the fix is to cut the restatement rather than delete the comment:
   keep the why, drop the line-by-line narration of the what.
-- Prose that documents user-visible behaviour rather than the
-  implementation usually belongs in `docs/`, with the comment
-  reduced to a pointer.
+- Where a repository's `source-size-ratchet` baselines comment
+  blocks, it ratchets their length alone, so a block the length
+  rule accepts can still fail the hook. That asks for a baseline
+  entry with a reason in the pull request, not a shorter comment.
 <!-- shared-block-end -->
 
-<!-- shared-block: source-file-size v1 -->
+<!-- shared-block: source-file-size v2 -->
 Source file size (shared block; do not edit -- the canonical
 copy lives in shakenfist/development at
 `templates/shared-blocks/source-file-size.md`):
@@ -259,13 +275,29 @@ copy lives in shakenfist/development at
   split, and one over roughly 1,500 as wanting a stated reason to
   stay whole. These hold whether or not a repository tracks review
   per file: tracking is what makes the cost repeat and become
-  measurable, not what makes a long file expensive to read. Both
-  are advisory. Neither is a gate, there is no hard cap, and a
-  reviewer who raises one is opening a question, not recording a
-  defect.
+  measurable, not what makes a long file expensive to read.
+- There is no cap, and no file is ever forced to split: a file
+  already over 1,500 lines may stay exactly that long. What it may
+  not do is grow, and no file may cross 1,500, without a reviewed
+  edit to the repository's baseline of oversize files -- the
+  ratchet in shakenfist/development's
+  `templates/source-size-ratchet/` checks that on every commit.
+  Raising an entry is allowed: it is the stated reason, asked for
+  where a reviewer cannot scroll past it. Where a repository has
+  not adopted the ratchet, the push auditor applies the same rule
+  by hand.
+- The push auditor reads the files the diff touches, not only the
+  diff. A branch that grows a file already over 800 lines is a
+  finding to raise even when its own addition is small, because
+  per-diff review is how slow growth gets past: every step looks
+  reasonable on its own. Under 1,500 the finding opens a question
+  rather than recording a defect. A raised baseline entry is
+  reviewed as the decision it is, and its reason belongs in the
+  pull request description.
 - Generated files, vendored trees and protocol or data tables are
   exempt: they are not read the way source is, and a tool that
-  counts them is measuring the wrong thing.
+  counts them -- the ratchet included -- is measuring the wrong
+  thing, so they belong in its exclusion list, not its baseline.
 - Split along a seam that already exists -- one module's public
   entry point, one check, one subcommand, one endpoint -- so that
   a later change touches one of the pieces rather than all of
@@ -274,9 +306,12 @@ copy lives in shakenfist/development at
 - Length is never reduced by deleting the comments and docstrings
   that explain why the code is the way it is. Those are what make
   a long file reviewable, and trading them for a line count makes
-  the review worse while making the number better. Cut duplicated
-  scaffolding first; see `comment-proportion` for what earns its
-  length.
+  the review worse while making the number better. A diff that
+  shrinks a baselined file by deleting rationale comments or
+  docstrings is a finding, not a win: the ratchet counts lines and
+  cannot tell the difference, so the reviewer has to. Cut
+  duplicated scaffolding first; see `comment-proportion` for what
+  earns its length.
 <!-- shared-block-end -->
 
 Report findings as a bullet list. For each finding, state
@@ -358,7 +393,7 @@ Report findings as a bullet list grouped by file.
 Check that documentation matches the current code state.
 Read the diff (`git diff develop...HEAD`) and verify:
 
-<!-- shared-block: readme-discipline v1 -->
+<!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
 copy lives in shakenfist/development at
 `templates/shared-blocks/readme-discipline.md`):
@@ -374,6 +409,10 @@ copy lives in shakenfist/development at
 - README growth is itself a finding: if the diff adds README
   content that belongs in `docs/`, flag it as blocking and
   move it.
+- A short section near the end that says where to arrange
+  paid support, commercial development or sponsorship is part
+  of the pitch, not growth. Keep it to a few lines and link to
+  the page that holds the details, rather than copying them.
 <!-- shared-block-end -->
 
 - CLI usage changes are reflected in `docs/usage.md`, and the
