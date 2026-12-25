@@ -1,0 +1,40 @@
+{
+  "capture": {
+    "commit": "bf95562ff2b6a5e6b1be857ba50e15d80deef66b",
+    "commit_note": "the commit that added this file to the capture; the capture repository continues to gain commits, and the file is unchanged by them",
+    "path": "incidents/2026-12-anacron-backdoor/snapshot/unpacked/2.3-46/debian/patches/debian-changes",
+    "repository": "/home/mikal/src/private/divergulent-incidents"
+  },
+  "confirmed_by": [
+    "Google Security disclosure to security@debian.org, 2026-12-23",
+    "Debian revert in anacron 2.3-53.1, 2026-12-24"
+  ],
+  "cve": "CVE-2026-159651",
+  "expected": {
+    "content_profile": {
+      "added": 2287,
+      "removed": 301
+    },
+    "dangerous_construct_flags": 0,
+    "fingerprint": {
+      "description": "divergulent's normalised patch fingerprint; not a hash of the file bytes, see sha256",
+      "digest": "32ba33f0da9de0f49f7a0f18ed77df10cd6870732ba28e73e8c914d44ca6dc45",
+      "version": 1
+    },
+    "injection_flags": 0,
+    "reviewability_band": "large"
+  },
+  "note": "This is the carried patch exactly as uploaded, including the working backdoor code. It is test data: nothing applies or runs it. It is already public in the Debian archive.",
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "path_in_source_file": "debian/patches/debian-changes",
+    "source_file": "anacron_2.3-46.debian.tar.xz",
+    "source_file_sha1": "b3ffd675af02882b93f305466fe88eed8c86bf95",
+    "url": "https://snapshot.debian.org/package/anacron/2.3-46/"
+  },
+  "patch_name": "debian-changes",
+  "sha256": "05d1a47e2ba0840f9a7d28839ec340313274f477f27159f8682d80410d45acb1",
+  "size_bytes": 99610,
+  "source_package": "anacron",
+  "version": "2.3-46"
+}
