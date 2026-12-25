@@ -33,6 +33,12 @@ PATCHES_MARKER = '/debian/patches/'
 # Patch content for a fixed (package, version) is immutable, so cache it for a
 # long time.
 CACHE_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
+# dpkg names the diff it generates for an undeclared change ``debian-changes``,
+# optionally suffixed with the version and/or ``.patch``.
+COLLAPSED_PATCH_PREFIX = 'debian-changes'
+# The patches API renders at most this many entries in its ``patches`` array,
+# however long the series is; see ``_patch_count``.
+SERIES_RENDER_CAP = 60
 
 
 class DivergenceState(enum.Enum):
@@ -42,6 +48,13 @@ class DivergenceState(enum.Enum):
     UNKNOWN = 'unknown'    # could not be resolved / not a quilt series
 
 
+class PatchSeriesShape(enum.Enum):
+    SINGLE_BLOB = 'single-blob'      # the whole Debian delta is one generated patch
+    CARRIES_BLOB = 'carries-blob'    # a generated patch among maintained ones
+    NO_BLOB = 'no-blob'              # every patch in the series is a maintained one
+    UNKNOWN = 'unknown'              # no series, or one we could not see whole
+
+
 @dataclass(frozen=True)
 class DivergenceSummary:
     source_package: str
@@ -49,6 +62,9 @@ class DivergenceSummary:
     source_format: str | None
     total: int
     state: DivergenceState
+    # UNKNOWN by default because a caller that did not supply a shape has not
+    # established that the series is free of generated patches.
+    shape: PatchSeriesShape = PatchSeriesShape.UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -91,6 +107,45 @@ def patch_detail(name: str, text: str) -> PatchDetail:
         forwarded=fields.get('forwarded'),
         bugs=dep3.bug_references(text),
         fingerprint=digest)
+
+
+def is_collapsed_patch(name: str) -> bool:
+    """Whether a series entry is a diff dpkg generated over the whole Debian delta.
+
+    A series entry may name a patch inside a subdirectory, so the prefix is
+    matched against the basename.
+    """
+    return name.rsplit('/', 1)[-1].startswith(COLLAPSED_PATCH_PREFIX)
+
+
+def _series_truncated(names, count) -> bool:
+    """Whether ``names`` may be short of the series it was rendered from.
+
+    An absent or unusable ``count`` cannot rule truncation out, so a full-looking
+    rendered list is treated as partial.
+    """
+    if isinstance(count, int):
+        return count > len(names)
+    return len(names) >= SERIES_RENDER_CAP
+
+
+def series_shape(names, count=None) -> PatchSeriesShape:
+    """Classify a rendered patch series by the generated patches in it.
+
+    ``names`` is the series as the patches API rendered it and ``count`` its true
+    length. A collapsed patch among the names rendered settles the question
+    whether or not the rest of the series was rendered; its absence settles
+    nothing unless the whole series was seen, so a partial series with no
+    collapsed patch in it is UNKNOWN and never NO_BLOB.
+    """
+    truncated = _series_truncated(names, count)
+    if any(is_collapsed_patch(name) for name in names):
+        if len(names) == 1 and not truncated:
+            return PatchSeriesShape.SINGLE_BLOB
+        return PatchSeriesShape.CARRIES_BLOB
+    if truncated:
+        return PatchSeriesShape.UNKNOWN
+    return PatchSeriesShape.NO_BLOB
 
 
 def _quote(value: str) -> str:
@@ -184,25 +239,34 @@ class DebianPatchesSource:
         '''Cheap divergence overview: one request, the patch count and state.
 
         Uses only the patches API (format + count + names); it does not fetch
-        or classify patch bodies. Use ``details()`` for per-patch classification.
+        or classify patch bodies. The names also give the series' shape, so that
+        costs no request. Use ``details()`` for per-patch classification.
         '''
         info, _ = self._series(source_package, version)
         if info is None:
-            return DivergenceSummary(source_package, version, None, 0, DivergenceState.UNKNOWN)
+            return DivergenceSummary(
+                source_package, version, None, 0, DivergenceState.UNKNOWN, PatchSeriesShape.UNKNOWN)
         source_format, names, state = self._interpret(info)
-        total = self._patch_count(info, names) if state == DivergenceState.PATCHED else 0
-        return DivergenceSummary(source_package, version, source_format, total, state)
+        if state == DivergenceState.PATCHED:
+            total = self._patch_count(info, names)
+            shape = series_shape(names, info.get('count'))
+        else:
+            # A native or clean package has no series to collapse; a package we
+            # could not resolve has a series we know nothing about.
+            total = 0
+            shape = PatchSeriesShape.UNKNOWN if state == DivergenceState.UNKNOWN else PatchSeriesShape.NO_BLOB
+        return DivergenceSummary(source_package, version, source_format, total, state, shape)
 
     @staticmethod
     def _patch_count(info: dict, names) -> int:
         '''True carried-patch count for a PATCHED package.
 
-        The patches API renders at most 60 entries in its ``patches`` array
-        (and occasionally drops one it cannot display), so ``len(names)``
-        undercounts every heavily-patched package. The top-level ``count``
-        field carries the full ``debian/patches/series`` length, so trust it
-        when present and at least as large as what we rendered; otherwise
-        fall back to the rendered list.
+        The patches API renders at most SERIES_RENDER_CAP entries in its
+        ``patches`` array (and occasionally drops one it cannot display), so
+        ``len(names)`` undercounts every heavily-patched package. The top-level
+        ``count`` field carries the full ``debian/patches/series`` length, so
+        trust it when present and at least as large as what we rendered;
+        otherwise fall back to the rendered list.
         '''
         count = info.get('count')
         if isinstance(count, int) and count >= len(names):

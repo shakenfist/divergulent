@@ -277,6 +277,22 @@ CI links and results, and the date with its timezone.
   its `AGENTS.md` breach was waived in writing and its undispositioned review
   items recorded as Future work rather than silently dropped.
 
+- Back brief answered 2026-12-26 (+1100), before any step ran. All three
+  gates were agreed as planned: no score weight in this phase, no schema
+  version bump, and *opaque* as the rendered word. This session was also
+  authorised to push the branch and open the pull request at the end of the
+  phase.
+
+- Step 2a left `show` reporting `unknown` for every package, because
+  `_show_command` constructs its own `DivergenceSummary` positionally
+  (`divergulent/cli.py:1231`) and `PackagePatches` carries no series count.
+  This is 2d's to fix and is recorded here because the gap is invisible from
+  2a's own diff: the field is populated correctly everywhere `summary()` is
+  the source. Calling `series_shape()` with no count is the honest fix rather
+  than plumbing a count through, since an absent count already means "treat a
+  full-looking list as partial", so a package at or above the render cap reads
+  `unknown` instead of a negative nobody could have established.
+
 ## Back brief
 
 Before executing any step, back brief the operator on:
