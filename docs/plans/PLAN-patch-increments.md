@@ -282,7 +282,7 @@ independent of this plan.
 | Phase | Plan | Outcome | Status | Merged |
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
-| 2. Opacity signal | | | Not started | |
+| 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | | In progress | |
 | 3. Increment reconstruction | | | Not started | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
 | 5. Baseline & anomaly observation | | | Not started | |
