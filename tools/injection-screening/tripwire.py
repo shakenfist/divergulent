@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Prototype: a deterministic prompt-injection tripwire over the patch corpus.
 
-Part of docs/plans/PLAN-prompt-injection-screening.md. This is an
-EVALUATION prototype, not shipped classifier code: it scans every deduplicated
-patch body in a corpus for injection-shaped text and reports hit rates per
-pattern family, so the plan's go/no-go decision rests on measured numbers.
+An EVALUATION prototype, not shipped classifier code: it scans every
+deduplicated patch body in a corpus for injection-shaped text and reports hit
+rates per pattern family, which is how the decision to ship a deterministic
+tripwire rather than a learned classifier was measured rather than argued.
+The families here are the UNTUNED set, so its numbers stay comparable with
+the published ones; divergulent/classify/injection.py is what ships, and
+docs/deterministic-rules.md holds the results.
 
 The scan mirrors what the LLM triage tier actually sees: the claim-stripped
 diff body (``triage.diff_body``). Hits in the DEP-3/free-text header (which

@@ -252,7 +252,8 @@ persists `DIVERGULENT_CACHE_DIR` via `actions/cache`.
 
 `divergulent/classify/injection.py` is the shipped deterministic
 prompt-injection tripwire over LLM-bound patch text (see
-`docs/plans/PLAN-prompt-injection-screening.md` and its findings).
+`docs/deterministic-rules.md`, which holds the measurements and why a
+learned classifier was refused).
 `scan_injection` returns evidence-bearing `llm-injection-suspect` flags
 from a tuned family set (instruction phrases, chat-template markers, the
 Unicode tag block, long zero-width runs, bidi controls; the noisy base64
