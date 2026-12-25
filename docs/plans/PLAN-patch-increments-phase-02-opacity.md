@@ -348,6 +348,12 @@ CI links and results, and the date with its timezone.
   match would trade a measured undercount of three for an unmeasured
   false-positive rate.
 
+- Implemented 2026-12-26 (+1100), all six steps in order, each one sub-agent at
+  the row's model and effort, reviewed and committed from the management
+  session. `tox -epy3` went from 1,389 passing on `develop` to **1,433 passing,
+  1 skipped, 0 failed**; the skip predates this phase. `pre-commit run
+  --all-files` reports no failures on all seven hooks.
+
 - Two figures in decision 6 were miscounted when this plan was written and were
   corrected before step 2e ran: 156 matching rows, not 155, and 25
   version-suffixed names, not 24. The row/package gap they were meant to pose
