@@ -52,7 +52,7 @@ class PatchSeriesShape(enum.Enum):
     SINGLE_BLOB = 'single-blob'      # the whole Debian delta is one generated patch
     CARRIES_BLOB = 'carries-blob'    # a generated patch among maintained ones
     NO_BLOB = 'no-blob'              # every patch in the series is a maintained one
-    UNKNOWN = 'unknown'              # no series, or one we could not see whole
+    UNKNOWN = 'unknown'              # unresolved, not a quilt series, or a series not seen whole
 
 
 @dataclass(frozen=True)

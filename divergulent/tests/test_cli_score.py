@@ -240,7 +240,8 @@ class ScoreClassifyTestCase(testtools.TestCase):
     def test_classify_reports_and_marks_a_blob(self):
         self.apt.by_name['bash'] = PackagePatches(
             'bash', '1.0-1', '3.0 (quilt)', DivergenceState.PATCHED,
-            [PatchDetail('debian-changes', PatchClass.DEBIAN_ONLY, None, None, [])])
+            [PatchDetail('debian-changes', PatchClass.DEBIAN_ONLY, None, None, []),
+             PatchDetail('fix.patch', PatchClass.DEBIAN_ONLY, None, None, [])])
         for argv in (['score', '--classify', '--json'], ['score', '--classify']):
             out = io.StringIO()
             with mock.patch('divergulent.cli.inventory.list_installed', return_value=self.packages), \
@@ -249,6 +250,6 @@ class ScoreClassifyTestCase(testtools.TestCase):
                     contextlib.redirect_stdout(out):
                 self.assertEqual(0, cli.main(argv))
             if '--json' in argv:
-                self.assertEqual('single-blob', json.loads(out.getvalue())[0]['shape'])
+                self.assertEqual('carries-blob', json.loads(out.getvalue())[0]['shape'])
             else:
                 self.assertTrue(out.getvalue().rstrip().endswith('  opaque'))

@@ -354,7 +354,12 @@ def _mark_opaque(row, shape):
 
 
 def _package_shape(package, count=None):
-    """The series shape of a ``PackagePatches``; ``count`` as for ``series_shape``."""
+    """The series shape of a ``PackagePatches``; ``count`` as for ``series_shape``.
+
+    The ``--classify`` callers pass ``len(patches)`` as the count: the apt adapter
+    extracts the whole debian/patches/series, so the rendered length is the true
+    length and truncation cannot arise there.
+    """
     # An unresolved package has an empty patch list, which is not an empty series.
     if package.state == DivergenceState.UNKNOWN:
         return PatchSeriesShape.UNKNOWN
