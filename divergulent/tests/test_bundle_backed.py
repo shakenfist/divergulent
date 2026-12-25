@@ -3,7 +3,7 @@ import testtools
 from divergulent import debversion
 from divergulent.sources.bundle_backed import (
     BundleDivergenceSource, FallbackDivergence, FallbackStaleness)
-from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary
+from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary, PatchSeriesShape
 from divergulent.sources.repology import RepologyBulkSource, StalenessResult, StalenessState
 
 
@@ -33,6 +33,53 @@ class BundleDivergenceSourceTestCase(testtools.TestCase):
     def test_miss_on_unrecognised_state(self):
         source = BundleDivergenceSource({'x': {'version': '1', 'format': None, 'total': 0, 'state': 'bogus'}})
         self.assertIsNone(source.summary('x', '1'))
+
+
+class BundleDivergenceShapeTestCase(testtools.TestCase):
+    """The patch-series shape an entry carries, and what its absence means."""
+
+    def setUp(self):
+        super().setUp()
+        # DIVERGENCE_MAP predates the shape key, so it stands in for a bundle
+        # published before the shape existed.
+        self.source = BundleDivergenceSource(DIVERGENCE_MAP)
+
+    @staticmethod
+    def _source(**extra):
+        entry = {'version': '1.0-1', 'format': '3.0 (quilt)', 'total': 1, 'state': 'patched'}
+        entry.update(extra)
+        return BundleDivergenceSource({'pkg': entry})
+
+    def test_published_shapes_round_trip(self):
+        for shape in PatchSeriesShape:
+            result = self._source(shape=shape.value).summary('pkg', '1.0-1')
+            self.assertEqual(shape, result.shape, 'shape %s did not round-trip' % shape.value)
+
+    def test_absent_shape_key_is_unknown_not_no_blob(self):
+        # Every bundle published before the key existed omits it. Such a bundle
+        # has not reported a series free of generated patches; it was not asked.
+        result = self._source().summary('pkg', '1.0-1')
+        self.assertEqual(PatchSeriesShape.UNKNOWN, result.shape)
+        self.assertNotEqual(PatchSeriesShape.NO_BLOB, result.shape)
+
+    def test_absent_shape_key_leaves_the_rest_of_the_entry_intact(self):
+        self.assertEqual(
+            DivergenceSummary('bash', '5.2.15-3', '3.0 (quilt)', 4, DivergenceState.PATCHED,
+                              PatchSeriesShape.UNKNOWN),
+            self.source.summary('bash', '5.2.15-3'))
+
+    def test_unrecognised_shape_is_unknown_and_not_a_miss(self):
+        # Unlike an unrecognised state, an unreadable shape does not cost the
+        # entry: the counts are still good and the shape enters no number.
+        result = self._source(shape='banana').summary('pkg', '1.0-1')
+        self.assertIsNotNone(result)
+        self.assertEqual(PatchSeriesShape.UNKNOWN, result.shape)
+        self.assertEqual(1, result.total)
+        self.assertEqual(DivergenceState.PATCHED, result.state)
+
+    def test_null_shape_is_unknown(self):
+        self.assertEqual(
+            PatchSeriesShape.UNKNOWN, self._source(shape=None).summary('pkg', '1.0-1').shape)
 
 
 class _RecordingDivergence:

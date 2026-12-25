@@ -718,6 +718,7 @@ def build_bundle(http, paths, *, release, repology_repo, arch, generated_at,
             'format': summary.source_format,
             'total': summary.total,
             'state': summary.state.value,
+            'shape': summary.shape.value,
         }
         for (name, (version, _fmt)), summary in zip(items, summaries)}
 

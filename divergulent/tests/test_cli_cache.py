@@ -14,7 +14,8 @@ from divergulent import cli
 from divergulent import verify
 from divergulent.cache import Cache
 from divergulent.http import HttpClient
-from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary
+from divergulent.sources.debian_patches import (
+    DebianPatchesSource, DivergenceState, DivergenceSummary)
 
 
 FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'sources-index-sample.txt')
@@ -78,10 +79,12 @@ class BuildBundleTestCase(testtools.TestCase):
 
         # Divergence keys on the newest version per source from the fixture.
         self.assertEqual(
-            {'version': '5.2.15-3', 'format': '3.0 (quilt)', 'total': 2, 'state': 'patched'},
+            {'version': '5.2.15-3', 'format': '3.0 (quilt)', 'total': 2, 'state': 'patched',
+             'shape': 'no-blob'},
             result.divergence['bash'])
         self.assertEqual(
-            {'version': '2.10-3', 'format': '3.0 (native)', 'total': 0, 'state': 'native'},
+            {'version': '2.10-3', 'format': '3.0 (native)', 'total': 0, 'state': 'native',
+             'shape': 'no-blob'},
             result.divergence['hello'])
         # A quilt source with an empty series is CLEAN, not UNKNOWN.
         self.assertEqual('clean', result.divergence['zlib']['state'])
@@ -89,6 +92,34 @@ class BuildBundleTestCase(testtools.TestCase):
 
     def test_concurrent_and_serial_agree(self):
         self.assertEqual(_build(FakeBuildHttp(), workers=1), _build(FakeBuildHttp(), workers=4))
+
+
+class _BlobBuildHttp(FakeBuildHttp):
+    """FakeBuildHttp, but bash's whole Debian delta is one generated patch."""
+
+    def get_json(self, url, **kwargs):
+        if '/patches/api/bash/' in url:
+            return {'format': '3.0 (quilt)', 'patches': ['debian-changes']}
+        return super().get_json(url, **kwargs)
+
+
+class BuildBundleShapeTestCase(testtools.TestCase):
+    """Each entry publishes the series shape its summary carried."""
+
+    def test_every_entry_carries_a_shape(self):
+        result = _build(FakeBuildHttp())
+        for name in ('bash', 'hello', 'zlib'):
+            self.assertEqual('no-blob', result.divergence[name]['shape'], name)
+
+    def test_collapsed_series_is_published_as_single_blob(self):
+        result = _build(_BlobBuildHttp())
+        self.assertEqual('single-blob', result.divergence['bash']['shape'])
+        self.assertEqual(1, result.divergence['bash']['total'])
+
+    def test_published_shape_is_the_summarys_own(self):
+        result = _build(_BlobBuildHttp())
+        summary = DebianPatchesSource(_BlobBuildHttp()).summary('bash', '5.2.15-3')
+        self.assertEqual(summary.shape.value, result.divergence['bash']['shape'])
 
 
 class FakeBytesUrlopen:

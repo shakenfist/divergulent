@@ -18,12 +18,27 @@ from __future__ import annotations
 from typing import Any
 
 from divergulent.debversion import DebianVersion
-from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary
+from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary, PatchSeriesShape
 from divergulent.sources.repology import StalenessResult
 
 
+def _entry_shape(entry: dict[str, Any]) -> PatchSeriesShape:
+    """The patch-series shape an entry reports, UNKNOWN when it reports none.
+
+    A bundle published without the key has not told us the series is free of
+    generated patches -- it was never asked -- so an absent key is UNKNOWN and
+    never NO_BLOB. A value this version does not recognise says as little; the
+    shape is advisory and enters no number, so it degrades the same way rather
+    than discarding an entry whose counts and state are perfectly usable.
+    """
+    try:
+        return PatchSeriesShape(entry['shape'])
+    except (KeyError, ValueError):
+        return PatchSeriesShape.UNKNOWN
+
+
 class BundleDivergenceSource:
-    '''Divergence from a bundle's ``{pkg: {version, format, total, state}}`` map.'''
+    '''Divergence from a bundle's ``{pkg: {version, format, total, state, shape}}`` map.'''
 
     name = 'debian-patches'
 
@@ -36,7 +51,8 @@ class BundleDivergenceSource:
         Divergence is version-specific, so the bundle entry is used only when its
         version matches the installed version exactly; an absent package, a
         version mismatch, or an unrecognised state string is a miss (None) that
-        the fallback wrapper resolves live.
+        the fallback wrapper resolves live. An unrecognised shape is not a miss;
+        see ``_entry_shape``.
         '''
         entry = self._map.get(source_package)
         if entry is None or entry.get('version') != version:
@@ -46,7 +62,8 @@ class BundleDivergenceSource:
         except (KeyError, ValueError):
             return None
         return DivergenceSummary(
-            source_package, version, entry.get('format'), entry.get('total', 0), state)
+            source_package, version, entry.get('format'), entry.get('total', 0), state,
+            _entry_shape(entry))
 
 
 class FallbackStaleness:
