@@ -155,6 +155,33 @@ the bundle is fresh (within a week) — past that, staleness is queried
 live so newly-behind packages are not missed, while divergence still
 comes from the bundle.
 
+**What you are downloading.** For Debian 13 the bundle is about 0.73 MB
+gzipped (755,908 bytes when last measured, 2026-09-03), holding roughly
+41,000 staleness entries and 37,600 divergence entries. `cache pull`
+prints both counts, and they are **not** meant to agree: staleness is
+swept from Repology's `debian_unstable` repository, which is a superset
+of the release, while divergence has exactly one entry per source
+package enumerated from the release's own `deb-src` indices. A staleness
+count well above the divergence count is correct rather than
+duplication.
+
+That size is why there is one bundle rather than a set of shards. Under
+a megabyte, downloading the whole thing and matching locally costs less
+than the machinery to fetch only the parts you need — and it is what
+makes the privacy property free, since a client that downloads
+everything reveals nothing about what it has installed. Sharding becomes
+worth discussing if the archive ever pushes the bundle past a few
+megabytes.
+
+**A bundle count can exceed what `show` lists, legitimately.** If you
+compare the two you may find, for example, a bundle saying `bash` has 20
+patches while `divergulent show bash` lists 19. Both are right: the
+patches API renders at most 60 entries and sometimes drops one it cannot
+display, so the count comes from the API's own `count` field — the real
+`debian/patches/series` length — while `show` can only describe the
+entries the API actually rendered. This is not drift, and it does not
+need investigating.
+
 ### Surviving a failed refresh
 
 By default a bundle that cannot be downloaded is an error, which in a

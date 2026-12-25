@@ -55,8 +55,8 @@ Whole-machine **staleness** uses the per-package `project-by` resolver
 downloaded ~600 MB to answer ~570 lookups and made a cold run *slower*
 (~22 min vs ~9.5 min) — the measurements are under "Staleness" in
 `docs/usage.md`. The real cold-run win is the published precomputed
-cache (`docs/plans/PLAN-published-cache.md`), with concurrency covering
-the live fallback.
+cache (`docs/usage.md`, "Using a precomputed cache bundle"), with
+concurrency covering the live fallback.
 
 The **cache builder** (`divergulent.builder` + `cli.build_bundle`,
 exposed as `divergulent cache build`, run centrally in CI — see

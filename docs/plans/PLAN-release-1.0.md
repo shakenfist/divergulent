@@ -21,7 +21,7 @@ hand-holding** — fast, private, trustworthy, and documented.
 
 The default experience must be: install, `cache pull`, and runs are fast
 and private. Tracked in
-[PLAN-published-cache-phase-05-publish.md](PLAN-published-cache-phase-05-publish.md).
+[PLAN-published-cache-phase-05-publish.md](https://github.com/shakenfist/divergulent/blob/878cfffd03362455d4ca39c5175afad7c87d7cd8/docs/plans/PLAN-published-cache-phase-05-publish.md).
 Blocking, because phases 1–4 are inert until something is published at the
 default URL.
 
@@ -37,7 +37,7 @@ bundle.
 plan file, plus the publish-path fixes that followed it — `01ee0ef4`
 (#17), `0e55a386` (#18), `1323f00a` (#19) and `a87c22d8` (#21) — and
 `5288f4a2` (#88), which ticked the boxes above. The code itself belongs to
-[PLAN-published-cache.md](PLAN-published-cache.md)'s phase 5, which that
+[PLAN-published-cache.md](https://github.com/shakenfist/divergulent/blob/6ba704ef591b68d0c1a665034f6e97711bdc3beb/docs/plans/PLAN-published-cache.md)'s phase 5, which that
 plan carries as `Complete`; this workstream tracked it rather than
 landing it. They are in workstream 9's audit range all the same, and
 deliberately so: this plan records them, and the published-cache plan
@@ -97,7 +97,7 @@ This graduates to its own `PLAN-cache-matrix.md` when picked up.
       `build-cache.yml@refs/heads/develop`, which
       `EXPECTED_SIGNER_IDENTITIES` already accepts — so the phase-4 "the
       expected identity is a guess" risk is closed. See
-      [PLAN-published-cache-phase-05-publish.md](PLAN-published-cache-phase-05-publish.md).
+      [PLAN-published-cache-phase-05-publish.md](https://github.com/shakenfist/divergulent/blob/878cfffd03362455d4ca39c5175afad7c87d7cd8/docs/plans/PLAN-published-cache-phase-05-publish.md).
 - [ ] **Decide the default trust level.** Today, with no `verify` extra, a
       bundle that passes the spot-check is stored even unsigned. Confirm
       spot-check-as-the-floor is the intended 1.0 default, or nudge harder

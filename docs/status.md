@@ -20,11 +20,10 @@ assessment).
 
 ## The published precomputed cache
 
-A **published precomputed cache** works today
-([plans/PLAN-published-cache.md](plans/PLAN-published-cache.md), complete):
-the slow half of a cold run (staleness + divergence) is a function of the
-Debian release, not of your machine, so it is computed once centrally and
-downloaded as a small signed bundle. Install divergulent, run `cache pull`
+A **published precomputed cache** works today: the slow half of a cold
+run (staleness + divergence) is a function of the Debian release, not of
+your machine, so it is computed once centrally and downloaded as a small
+signed bundle. Install divergulent, run `cache pull`
 with no arguments, and runs are fast from then on — re-run it weekly, or
 before a run you care about: divergence from a stored bundle is always
 used (a fixed version's patches never change), but staleness only while

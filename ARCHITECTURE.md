@@ -369,11 +369,15 @@ never leaves the machine.
   computed centrally so a client downloads it once instead of querying
   Repology and sources.debian.org per package. `schema`/`cache_schema`
   version the envelope and entry-value shapes; `built_on` is provenance
-  only (the data is architecture-independent). `loads(bytes)` parses a
-  fresh download before it is stored, and `stored_path(cache_dir,
-  release)` is the on-disk location (`cache-<release>.json.gz`) the
-  builder, `cache pull`, and the consumer agree on. See
-  `docs/plans/PLAN-published-cache.md`.
+  only. The data is architecture-independent because divergence lives in
+  the arch-independent source package and divergulent reduces installed
+  binaries to their source version before querying — a binNMU like
+  `1.2-3+b1` still has source version `1.2-3` — so **the release, not
+  the architecture, is the correctness partition** and one bundle serves
+  every architecture of its release. `loads(bytes)` parses a fresh
+  download before it is stored, and `stored_path(cache_dir, release)` is
+  the on-disk location (`cache-<release>.json.gz`) the builder, `cache
+  pull`, and the consumer agree on.
 - `divergulent/sources/bundle_backed.py` — the client-side **consumers**
   of a bundle: `BundleDivergenceSource` (returns a published divergence
   summary only when the installed version matches the bundle's, else a
