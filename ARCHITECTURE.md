@@ -54,13 +54,26 @@ never leaves the machine.
   when DEP-3 metadata is absent it falls back to Debian-authored
   heuristics (the old `# DP:` convention and deb-*/debian-* filenames).
   `bug_references()` extracts the `Bug`/`Bug-<vendor>` references a
-  patch declares.
+  patch declares. The UNKNOWN class is a deliberate departure from
+  DEP-3: a patch carrying a description but no forwarding, origin or
+  bug signal would be *not forwarded* under the specification's
+  implicit default, and divergulent declines to read that as
+  distro-only divergence. Asserting divergence from the absence of a
+  header is how a tool starts crying wolf, so the absence is reported
+  as what it is.
 - `divergulent/sources/base.py` — the `Source` protocol that
   data-source adapters implement.
 - `divergulent/sources/repology.py` — the Repology adapter (staleness
   axis). Picks the newest stable upstream version and compares it
   against the installed *upstream* version; yields CURRENT / BEHIND /
-  UNKNOWN (unresolved is UNKNOWN, never BEHIND). `RepologySource`
+  UNKNOWN (unresolved is UNKNOWN, never BEHIND). Both halves of that
+  comparison are load-bearing. Repology reports an upstream-only
+  version while the installed version carries an epoch and a Debian
+  revision, so comparing the two whole would call packages behind that
+  are not: only `parse(...).upstream_version` may be compared. And the
+  bar is the entry whose status is `newest`, never `devel` or
+  `rolling`, because a pre-release upstream would otherwise report
+  every distribution on earth as stale. `RepologySource`
   resolves one package at a time via the `project-by` resolver, caching
   each result for ~24h; the whole-machine commands and `show` both use
   it. A whole-archive sweep was tried in its place and reverted as a

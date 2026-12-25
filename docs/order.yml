@@ -3,7 +3,9 @@
 # this content into `shakenfist/docs/components/divergulent/`. The
 # plans/ directory deliberately has no order.yml of its own: its files
 # are still copied (so cross-links from these pages resolve) but the
-# ~40 plan documents stay out of the site navigation.
+# plan documents stay out of the site navigation. Deliberately no
+# count here: retiring a plan deletes its files, and a number in this
+# comment goes stale every time that happens.
 
 - index.md: Introduction
 - what-is-divergulent.md: What is divergulent?

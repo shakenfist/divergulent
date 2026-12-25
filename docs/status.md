@@ -12,11 +12,14 @@ packages → source packages), `divergulent staleness` (behind pure
 upstream, via Repology), `divergulent divergence` (carried distro-only
 patches, via sources.debian.org), `divergulent score` (both axes
 combined into a ranked, whole-machine drift report), and `divergulent
-show` (per-package patch detail with Debian bug references). The plan
-lives in [plans/PLAN-initial.md](plans/PLAN-initial.md); see
-[plans/index.md](plans/index.md) for the plan index, including
-planned next steps (Debian BTS cross-referencing, and a patch-hygiene
-assessment).
+show` (per-package patch detail with Debian bug references). Both of
+the next steps that work planned have since shipped: Debian BTS
+cross-referencing and the patch-hygiene assessment are described in
+[patch-classification.md](patch-classification.md). See
+[plans/index.md](plans/index.md) for the plan index. The one piece of
+that plan still unbuilt is reading Debian's own Lintian patch-hygiene
+tags, tracked as issue
+[#172](https://github.com/shakenfist/divergulent/issues/172).
 
 ## The published precomputed cache
 

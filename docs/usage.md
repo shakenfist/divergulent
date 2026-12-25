@@ -90,7 +90,7 @@ Combine both axes into one ranked, whole-machine answer:
 
 ```bash
 divergulent score                 # ranked drift report + whole-machine summary
-divergulent score --all           # include packages with no detected drift
+divergulent score --all           # include unranked packages, with their states
 divergulent score --limit 50      # cap how many source packages are queried
 divergulent score --json          # machine-readable
 ```
@@ -101,7 +101,12 @@ the other commands populate, and supports `--limit` and `--workers`.
 Repology stays at ≤1 request/second whatever the worker count, and the
 sources.debian.org fetches overlap under that wait, so a cold `score` is
 bounded by the Repology half. The score only
-*ranks*; both axes are always shown. Note that being behind pure
+*ranks*; both axes are always shown. A score of zero does not mean
+clean: it means clean *or* unassessed, since a package Repology cannot
+resolve and one with no carried patches both score nothing. That is why
+the summary ends with a coverage line counting what could not be
+assessed on each axis, and why `--all` shows the zero-scored packages
+with their states rather than hiding them as uninteresting. Note that being behind pure
 upstream is expected on a stable Debian release and is weighted lightly
 — carried patches are the stronger signal. (Use `show` for the per-patch
 Debian-only/forwarded classification of any package.)
