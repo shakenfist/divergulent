@@ -186,8 +186,9 @@ reproducible:
    "upper bound" hedge is retired with evidence.** Phase 1 deferred the prefix
    boundary to this phase. Measured offline over the 61,574-row corpus: **27
    distinct `debian-changes*` basenames** — `debian-changes` (124 rows),
-   `debian-changes.patch` (7), and 24 version-suffixed
-   `debian-changes-<version>`, one of those also `.patch`-suffixed. Every one
+   `debian-changes.patch` (7), and 25 version-suffixed
+   `debian-changes-<version>` at one row each, one of those also
+   `.patch`-suffixed; 156 matching rows over 154 packages. Every one
    is dpkg-generated in shape; there is no hand-written false positive such as
    `debian-changes-to-upstream-foo.patch`. A tighter anchored regex would
    reject nothing that `startswith` accepts, since a version suffix and
@@ -222,7 +223,7 @@ each runs the test suite, and 2c consumes 2a's field.
 | 2b | high | opus | none | Test the predicate offline in `divergulent/tests/`, following the existing fixture idiom. Cover all four values; the single-blob case; the carriers case; **both** truncation cases (over-cap with no blob seen → `unknown`, over-cap with a blob seen → `carries-blob`); and the 27 real basename shapes from decision 6, which are `debian-changes`, `debian-changes.patch`, and version-suffixed forms such as `debian-changes-1:3.42-1` and `debian-changes-1.3.9-6.1.patch` — note the epoch colon and the double suffix, both real. No network. Then mutation-check it: on a **copy** outside the checkout, break the predicate three ways (drop the truncation guard so an over-cap negative returns `no-blob`; change `single-blob` to apply when several names are present; drop the basename split so a path like `debian/patches/debian-changes` is matched differently) and confirm a named test fails for each. Restore from the copy, never `git checkout`. Each mutant under `timeout`. Report the mutation script's path. Commit subject: "Test collapsed-series detection." |
 | 2c | high | opus | none | Publish the shape. Builder: add `'shape': summary.shape.value` to the per-entry dict at `divergulent/cli.py:715-722`. Reader: read it in `divergulent/sources/bundle_backed.py:33-49`, where an absent key **must** yield `PatchSeriesShape.UNKNOWN`, not `no-blob` (decision 3) — an old bundle has not told us there is no blob, it has not been asked. **Do not touch `SCHEMA_VERSION` or `CACHE_SCHEMA_VERSION`** (decision 5): `divergulent/cli.py:113` rejects the entire bundle on a mismatch. Test both directions, including a fixture bundle with no `shape` key asserting `unknown`. Commit subject: "Publish the collapsed-series shape." |
 | 2d | medium | sonnet | none | Render it. `divergence`: JSON rows at `divergulent/cli.py:553-560` always carry `shape`; the text table marks a row only when shape is not `no-blob` (decision 8). `score`: JSON at `:680`, text row at `:687`, same rule. `show`: text at `_render_show` `divergulent/cli.py:1184` near the patch line at `:1194`, JSON at `_show_command` `:1249`. Use the word *opaque*; nothing may imply intent, and the string `malicious` must appear nowhere. Add CLI tests asserting the quiet default (a `no-blob` package's text row gains nothing) and the marked exception. Commit subject: "Show when a patch series is opaque." |
-| 2e | medium | sonnet | none | Retire phase 1's "upper bound" hedge with the measurement in decision 6. Update `docs/plans/PLAN-patch-increments-phase-01-findings.md` where it records the blob predicate's precision as unmeasured, and `tools/blob-shape/README.md` if it repeats the caveat. Re-derive the 27 basenames yourself from `../divergulent-reviews/corpus/patches.jsonl` (61,574 rows, local and gitignored) rather than trusting this plan's figures, and **reconcile one discrepancy**: the basename scan finds 155 matching rows while the census totals 154 packages, so determine whether one package carries two `debian-changes*` entries or whether a package appears at two versions, and state which. Do not change `measure.py` or the committed results JSON. Commit subject: "Measure the blob predicate's precision." |
+| 2e | medium | sonnet | none | Retire phase 1's "upper bound" hedge with the measurement in decision 6. Update `docs/plans/PLAN-patch-increments-phase-01-findings.md` where it records the blob predicate's precision as unmeasured, and `tools/blob-shape/README.md` if it repeats the caveat. Re-derive the 27 basenames yourself from `../divergulent-reviews/corpus/patches.jsonl` (61,574 rows, local and gitignored) rather than trusting this plan's figures, and **reconcile the row/package gap**: the basename scan finds more matching rows than the census has packages, so determine whether some package carries several `debian-changes*` entries or whether a package appears at several versions, and state which, naming the package. Do not change `measure.py` or the committed results JSON. Commit subject: "Measure the blob predicate's precision." |
 | 2f | medium | sonnet | none | Document the axis. `docs/what-is-divergulent.md` already has a section on why being up to date is not being safe, added in phase 1; add the opacity axis near the two-axes discussion, explaining that a collapsed series makes the divergence count an artefact rather than a measurement, and that divergulent reports it as opaque rather than guessing its size (decision 4). Update `docs/usage.md` for the new output field. **`ARCHITECTURE.md` must be updated** — the bundle's per-entry shape changes, which is exactly what that file is for. Touch `AGENTS.md` only if a convention changed; adding a field is not a convention. Commit subject: "Document the opacity axis." |
 
 ## Risks and mitigations
@@ -284,7 +285,10 @@ criterion froze; the items below say which files are **expected** to change.
 10. `docs/plans/PLAN-patch-increments-phase-01-findings.md` no longer calls the
     predicate's precision unmeasured, and its known-miss paragraphs are
     unchanged.
-11. The 155-rows-versus-154-packages discrepancy is explained in writing.
+11. The gap between matching rows and census packages is explained in
+    writing, naming the package responsible. (Amended during 2e: the planning
+    figure of 155 rows was itself a miscount; a careful recount gives 156 rows
+    over 154 packages, and 25 version-suffixed names rather than 24.)
 12. `pre-commit run --all-files` reports no failures.
 13. No step added a network call: `git diff develop` introduces no new URL and
     no new `HttpClient` call site.
@@ -333,6 +337,22 @@ CI links and results, and the date with its timezone.
   sound because the apt path extracts the full series rather than a capped API
   response (`divergulent/sources/apt_patches.py:393`), so truncation cannot
   arise there.
+
+- Step 2e inverted phase 1's caveat rather than merely retiring it. Precision
+  is exact by name, as the step expected; but looking for the complement found
+  thirteen names that contain `debian-changes` without beginning with it, three
+  of them the only patch in their series. The counts are therefore lower bounds
+  on the blob population, not the upper bounds phase 1 assumed. The findings
+  document now names the three and the limit, and the master plan carries the
+  body-level check as future work. The predicate is unchanged: a substring
+  match would trade a measured undercount of three for an unmeasured
+  false-positive rate.
+
+- Two figures in decision 6 were miscounted when this plan was written and were
+  corrected before step 2e ran: 156 matching rows, not 155, and 25
+  version-suffixed names, not 24. The row/package gap they were meant to pose
+  as a question has a single cause, `libaudiomask`, which carries three
+  version-suffixed entries in one series at one version.
 
 ## Back brief
 

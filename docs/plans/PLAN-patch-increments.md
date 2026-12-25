@@ -376,6 +376,15 @@ independent of this plan.
 
 ## Future work
 
+- **Measure the blob predicate's recall.** Phase 2 measured its precision and
+  found it exact by name, but also found thirteen patch names that contain
+  `debian-changes` without beginning with it, three of them the sole patch in
+  their series (`aspell-hu`, `intlfonts`, `javamorph`). Those three are what a
+  collapsed delta renamed into a numbered series looks like, so the census is
+  understated rather than overstated. Settling it needs the patch bodies, not
+  their names: fetch those thirteen and check whether each is a whole-delta
+  diff. Only then is it worth deciding whether the predicate should widen,
+  which it should not do on names alone.
 - Items from pull request #174's final automated review, which arrived after
   the last commit and merged undispositioned (see phase 1's close-out notes):
   share the header/diff split rather than duplicating `record.py`'s copy; stop

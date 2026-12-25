@@ -36,9 +36,30 @@ Both as of the 2026-06-21 corpus, over the 18,821 packages in it that carry at l
 | Collapsed blob | exactly one patch, name begins `debian-changes` | **116** | `single_blob_count` |
 | Blob among patches | more than one patch, at least one beginning `debian-changes` | **38** | `contains_blob_count` |
 
-Membership is decided by the name prefix alone, so both counts are upper bounds: a genuine
-single-purpose patch whose name begins `debian-changes` would be counted, and the precision of the
-predicate was not measured.
+Membership is decided by the name prefix alone, and in this corpus that admits no false positive
+by name. As of 2026-06-21 there are 27 distinct patch basenames beginning `debian-changes`, and
+every one is dpkg-generated in shape: `debian-changes` (124 rows), `debian-changes.patch` (7), and
+25 version-suffixed `debian-changes-<version>` names at one row each, one of them also ending
+`.patch`. None looks hand-written, so 116 and 38 are counts of what the predicate set out to
+match rather than upper bounds. The 156 matching rows exceed the 154 packages because
+`libaudiomask` carries three version-suffixed entries in one series, at a single version
+(1.0-3.1).
+
+That is precision. Recall is a different question, and measuring it turned the old caveat on its
+head. Thirteen patch names in the same corpus *contain* `debian-changes` without beginning with
+it, which the prefix match does not count: `001-debian-changes.patch`, `legacy-debian-changes`,
+`pre-2018-debian-changes.patch`, `0000-old-debian-changes.patch` and nine more. Three of those
+thirteen — `aspell-hu` 0.99.4.2-0-5, `intlfonts` 1.4.2-2 and `javamorph` 0.0.20100201-4 — are the
+**sole patch in their series**, which is what a collapsed delta renamed into a numbered series
+looks like. The remaining ten sit among genuine patches.
+
+So 116 and 38 are not upper bounds, as phase 1 supposed when it could not see the names. By name
+they are exact, and against the blob population they are **lower** bounds, understated by at most
+three and ten respectively. Confirming it either way needs the patch bodies rather than their
+names, which is a fetch this phase does not make. The predicate is deliberately left as it is: a
+substring match would catch these and would also match a genuine patch that merely mentions the
+Debian changelog, and trading a measured undercount of three for an unmeasured false-positive rate
+is a bad exchange in a tool whose whole claim is that it does not cry wolf.
 
 Total **154** packages carrying a `debian-changes` blob as of 2026-06-21. The
 116 are 0.6% of the 18,821 packages carrying at least one patch (116 / 18821). The populations are
