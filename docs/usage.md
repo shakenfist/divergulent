@@ -84,6 +84,35 @@ package, whereas classifying through sources.debian.org means one request
 per patch body against a single web service — thousands of requests on
 a real machine.
 
+### Opaque patch series
+
+A package which sets Debian's `single-debian-patch` option has its delta
+from upstream generated into a patch named `debian-changes`, so its
+patch count [says little about how much it has
+changed](what-is-divergulent.md#when-a-patch-count-is-not-a-measurement).
+`divergence`, `score` and `show` report this, with or without
+`--classify`. JSON output always carries a `shape` field with one of
+four values:
+
+| `shape` | Meaning | Marked `opaque` in text |
+|---|---|---|
+| `single-blob` | the series is one generated patch | yes |
+| `carries-blob` | a generated patch sits among other patches | yes |
+| `no-blob` | no generated patch in the series, or no series at all | no |
+| `unknown` | it could not be established either way | no |
+
+In the text tables the word `opaque` follows the last column of a marked
+row, and other rows carry no mark. **An unmarked row is therefore not
+necessarily `no-blob`**: use `--json` to tell it apart from `unknown`.
+A package is `unknown` when its patches could not be resolved, when the
+answer came from a bundle that does not record the shape, or when the
+series is too long to see whole (sources.debian.org lists at most 60
+entries) and no generated patch is among those listed.
+
+Detection is by patch name: the file name has to begin with
+`debian-changes`. A generated patch that has been given some other name
+is not recognised, so `no-blob` is not a guarantee.
+
 ## Score
 
 Combine both axes into one ranked, whole-machine answer:
@@ -111,6 +140,10 @@ upstream is expected on a stable Debian release and is weighted lightly
 — carried patches are the stronger signal. (Use `show` for the per-patch
 Debian-only/forwarded classification of any package.)
 
+An [opaque patch series](#opaque-patch-series) is reported by `score`
+but does not change the number: the package scores on its patch count as
+any other does.
+
 The long whole-machine commands (`staleness`, `divergence`, `score`)
 show live progress on a terminal (and periodic lines in logs); pass
 `--quiet` to suppress it. The first run is slower while it builds a
@@ -137,6 +170,11 @@ release you are running; otherwise the command prints a notice and runs
 fully live. A package present in the bundle but installed at a different
 version, or absent entirely, falls back to a live lookup — so results
 never regress, and `unknown` still means genuinely unresolved.
+
+A bundle built before the [patch series shape](#opaque-patch-series) was
+recorded is still accepted, but every package answered from it has a
+`shape` of `unknown`, so no row is marked `opaque`. `show` does not read
+divergence from the bundle, so it is not affected.
 
 Rather than pass `--bundle` every time, download the bundle once and let
 the commands find it automatically:
@@ -256,6 +294,21 @@ divergulent show bash --json   # machine-readable
 and any bug references the patch declares (Debian references are linked
 to bugs.debian.org). A patch that declares no bug shows "none declared"
 — it means the patch does not reference one, not that none exists.
+
+An [opaque patch series](#opaque-patch-series) is noted on the `patches`
+line, and `--json` carries it as `divergence.shape`. For example,
+`divergulent show anacron` on Debian 13 printed:
+
+```
+anacron 2.3-43
+  staleness: current -> newest 2.3
+  drift score: 1
+  patches: 1 total (1 Debian-only, 0 forwarded, 0 unknown), opaque
+
+  debian-changes  [debian-only]
+      collected Debian patches for anacron package
+      bug: none declared
+```
 
 ## Patch classification (an optional second bundle)
 

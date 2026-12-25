@@ -67,6 +67,28 @@ measured, and it is a question about divergence, not staleness, but it
 only tells you where to look. Finding the backdoor takes reading the
 change.
 
+## When a patch count is not a measurement
+
+A patch count assumes that one patch is one change. That is not always
+so. Debian's `single-debian-patch` option is a legitimate, documented
+way of building a source package, in which the whole delta from
+upstream is generated as a single patch,
+`debian/patches/debian-changes`. Such a package reports one carried
+patch whether that file changes three lines or thousands, and by count
+it looks like one of the tidiest packages in the archive. The count is
+an artefact of how the package is put together, not a measurement of
+how far it has diverged. anacron read exactly that way, both before and
+after the backdoor arrived.
+
+divergulent marks such a package **opaque**, as it does one that carries
+a generated patch of this kind alongside others. Opaque means that the
+divergence has not been measured. It does not mean that it is large,
+and it says nothing against the maintainer: most packages built this
+way are blameless. So divergulent does not guess a size. The patch
+count, the score and the ranking are what they would be without the
+mark, because any extra weight would be a made-up number presented as a
+measurement.
+
 ## Beyond counting: what *are* all these patches?
 
 Counting carried patches is only the first step. The more interesting
