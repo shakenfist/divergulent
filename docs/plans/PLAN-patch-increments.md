@@ -271,7 +271,7 @@ independent of this plan.
 
 | Phase | Plan | Outcome | Status | Merged |
 |-------|------|---------|--------|--------|
-| 1. Census write-up & ground-truth fixture | | | Not started | |
+| 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | | In progress | |
 | 2. Opacity signal | | | Not started | |
 | 3. Increment reconstruction | | | Not started | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
