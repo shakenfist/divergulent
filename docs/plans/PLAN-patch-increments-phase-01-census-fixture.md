@@ -233,6 +233,46 @@ fields and step 1b tests the distinction. The fix is recorded here
 because the figure would otherwise have reached the findings document in
 step 1f as a measurement of Debian.
 
+### Close-out, 2026-12-26 (AEDT)
+
+Recorded while planning phase 2, after the phase-1 completion check re-ran
+this plan's definition of done against the merged tree. The deliverables
+are on `develop` and work: the measurement re-run is byte-identical to the
+committed results JSON (116 and 38), the fixture's SHA-256 matches the
+capture manifest, and a loosened blob predicate fails five tests. Three
+items did not close cleanly.
+
+**The `AGENTS.md` criterion was breached, and the breach is waived rather
+than reverted.** This plan's definition of done froze `AGENTS.md`, and
+review commit `e773423` then added three lines to it recording where large
+patch bodies and their sibling provenance files live. That is a genuine
+convention an agent cannot infer from the code, so it is the right content
+for that file under the project's documentation policy; what was wrong was
+leaving a done-criterion standing that the phase had deliberately
+contradicted. The criterion should have been amended in the same commit.
+Phase 2's definition of done therefore names which files are *expected* to
+change rather than freezing a list.
+
+**Decision 2's category assertion was not implemented, and is declined.**
+Decision 2 says the suite asserts the pipeline's output as `unknown`,
+band `large`, zero flags. The suite asserts the band, the content profile,
+the fingerprint and the zero flags, but never a category. A category is
+assigned by the human and model tiers rather than deterministically, so an
+assertion here would be testing the absence of a recorded verdict, not the
+pipeline's reading of the patch. The honest statement is the one the tests
+already make; decision 2 overstated it.
+
+**The final automated review on pull request #174 arrived nine minutes
+after the last commit and the pull request merged without it being
+dispositioned.** Its remaining items are carried into the master plan's
+*Future work* rather than dropped: the `record.py` header/diff split
+duplicated instead of shared, `measure.py` surfacing a `ValueError` as a
+traceback, the sdist prune that keeps the backdoor body unpublished being
+untested, and the "1.5% of 7,876" figure not being reproducible from
+committed evidence. The review's privacy item was acted on immediately and
+separately: two third-party contributors' email addresses were redacted
+from the public master plan.
+
 ## Back brief
 
 Before executing any step, back brief the operator on your understanding of this

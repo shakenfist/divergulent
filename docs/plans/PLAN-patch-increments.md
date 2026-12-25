@@ -102,8 +102,9 @@ carry one genuine patch. **The census is measured, not estimated — and it cost
 no fetches.** `divergulent/classify/corpus.py:241-243` already records
 `patch_name` per `(source_package, version)`, so the question is one offline
 query over the existing classification corpus
-(`shakenfist/divergulent-reviews/corpus/patches.jsonl`, 18,821 packages, 61,574
-patch rows):
+(`divergulent-reviews`' local `corpus/patches.jsonl`, 18,821 packages, 61,574
+patch rows — `corpus/*.jsonl` is gitignored, so it is a curation-side
+working file and not a committed artefact):
 
 - **116 packages** carry exactly one patch whose name begins `debian-changes`.
   0.6% of patched packages; 1.5% of the 7,876 single-patch packages the corpus
@@ -194,8 +195,8 @@ never assigns a category, and no increment observation settles `security`.
 
 Two precisions the survey forced here. `security` *is* settled today, by the
 externally-corroborated CVE cross-reference — the documented narrow exception at
-`docs/deterministic-rules.md:36-38`, implemented in
-`divergulent/classify/record.py:544+` — so calling it unguessable is wrong as
+`docs/deterministic-rules.md:39-41`, implemented as `_record_external_cve` at
+`divergulent/classify/record.py:141` and called at `:562-564` — so calling it unguessable is wrong as
 written; what is unguessable is intent from structure. And `malicious` is not a
 category at all: the enum is
 `('packaging', 'documentation', 'bugfix', 'security', 'feature', 'unknown')`
@@ -208,7 +209,10 @@ Reconstruction needs every intermediate `.debian.tar.xz`, which means
 snapshot.debian.org. That is slow, and it is not something a client run can do.
 This belongs with the published-cache builder, computed once centrally, exactly
 as staleness and divergence already are. Nothing in this plan changes what a
-client does at runtime beyond rendering what the bundle already carries.
+client *fetches* at runtime. Phase 2's survey corrected the stronger claim that
+used to stand here: the bundle carries patch counts, not names, so phase 2 adds
+an optional per-entry field rather than merely rendering what is already
+published.
 
 ### Gate the crawl on shape, not on size
 
@@ -233,7 +237,7 @@ No new external dependency. snapshot.debian.org is a new *host* for the client
 to be polite to. There is no shared per-host interval table: the intervals are
 two inline dict literals, at `divergulent/cli.py:70` and
 `divergulent/cli.py:785-786`. An unlisted host already gets
-`min_interval = 1.0` s (`divergulent/http.py:37`), so snapshot is throttled to
+`min_interval = 1.0` s (`divergulent/http.py:35`), so snapshot is throttled to
 1 req/s with no change at all. An entry is needed only to choose a different
 rate, and the phase that adds one must say which and why.
 
@@ -246,7 +250,7 @@ depend on anyone's later behaviour, land before the crawl that does.
 | Phase | Focus |
 |-------|-------|
 | 1. **Census write-up & ground-truth fixture** | Publish the measured census as a findings doc, and land the anacron patch as the corpus's first real-world confirmed-malicious fixture. |
-| 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over data already held, surfaced as a reviewability penalty. No new acquisition. |
+| 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over the patch names the source adapter already holds, published as a bundle field and surfaced on the divergence axis. No new fetching. |
 | 3. **Increment reconstruction** | Fetch per-upload `.debian.tar.xz` from snapshot, reconstruct trees, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
 | 4. **Increment fingerprinting & verdict reuse** | Fingerprint increments so settled verdicts carry forward instead of the whole blob being re-queued on every upload. |
 | 5. **Baseline & anomaly observation** | Per-package change-rate distribution; observe departures from it. **Gated** — see below. |
@@ -277,7 +281,7 @@ independent of this plan.
 
 | Phase | Plan | Outcome | Status | Merged |
 |-------|------|---------|--------|--------|
-| 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | | In progress | |
+| 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
 | 2. Opacity signal | | | Not started | |
 | 3. Increment reconstruction | | | Not started | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
@@ -305,14 +309,20 @@ independent of this plan.
 * Reconstruction failure degrades to *unknown*, never to "no change". A package
   whose orig tarball moved between uploads, or whose patch will not apply, is
   reported as unmeasurable and is not silently scored as quiet.
-* The anomaly observation fires on anacron 2.3-46 and does not fire on the eight
-  benign uploads around it.
+* The anomaly observation fires on anacron 2.3-46 and does not fire on the seven
+  benign uploads around it. The eighth upload in that window is the remedial
+  2.3-53.1, which changed 1,404 lines and which the baseline above excludes for
+  the same reason it excludes the malicious one. A size-only threshold fires on
+  it, so it is measured and reported separately rather than counted as a false
+  positive.
 * The false-positive rate is measured against the census population before the
   observation is promoted, and stated. A threshold that flags a routine upload
   is not shipped.
 * Nothing in the client's runtime behaviour requires snapshot.debian.org.
-* All fetching goes through `HttpClient` with a snapshot.debian.org interval in
-  the per-host table, and no sweep reads an empty body as a negative.
+* All fetching goes through `HttpClient`. There is no shared per-host interval
+  table (see *Prerequisites*): snapshot.debian.org already receives the 1 req/s
+  default, and an entry is added to one of the inline dicts only to choose a
+  different rate. No sweep reads an empty body as a negative.
 * The code passes `pre-commit run --all-files`.
 * `docs/` describes the new axis; `ARCHITECTURE.md` and `AGENTS.md` are updated
   only if the shape of the system or a convention actually changed.
@@ -327,8 +337,9 @@ independent of this plan.
 - **It does not help where the orig tarball moves between uploads.** Consecutive
   trees are then not comparable without separating upstream change from distro
   change, which is a different problem. anacron is the easy case — one frozen
-  2000 tarball reused by every upload. Phase 2 must detect and report this case,
-  not paper over it.
+  2000 tarball reused by every upload. Phase 3 must detect and report this case,
+  not paper over it — it reconstructs the trees, so it is the first phase
+  able to notice.
 - **It says nothing about whether the LLM tier would have caught anacron.** The
   patch would have reached that tier — band `large`, new fingerprint — and the
   risk gate would likely rank a 2,588-line C change to a root cron daemon
@@ -348,7 +359,7 @@ independent of this plan.
 - **What is the right anomaly threshold, and is it per-package or global?**
   anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
   that routinely churns 500 lines per upload needs a different bar, and a
-  package with only two uploads has no distribution to speak of. Phase 3's
+  package with only two uploads has no distribution to speak of. Phase 5's
   calibration has to answer this against the census, not against anacron alone.
 - **Does an increment deserve its own fingerprint namespace?** Reusing
   `(normalisation version, hash)` over increment text is the cheap option, but an
@@ -360,12 +371,24 @@ independent of this plan.
 - **Does this generalise usefully beyond collapsed blobs?** Per-upload source
   deltas are well defined for every package. They might be a better unit of
   analysis generally, with blob packages merely where the gain is largest. Worth
-  knowing, but not worth widening scope for before phase 1 reports.
+  knowing, but not worth widening scope for. Phase 1 has now reported and did not
+  answer it: the census counts series shapes, not per-upload deltas.
 
 ## Future work
 
+- Items from pull request #174's final automated review, which arrived after
+  the last commit and merged undispositioned (see phase 1's close-out notes):
+  share the header/diff split rather than duplicating `record.py`'s copy; stop
+  `tools/blob-shape/measure.py` surfacing a `ValueError` to the user as a
+  traceback; test the sdist prune that keeps the backdoor patch body out of
+  published artefacts; and either make the "1.5% of 7,876 single-patch
+  packages" figure reproducible from committed evidence or state where the
+  denominator comes from. None blocks a later phase.
+- Share a provenance loader once a second fixture needs one. Phase 1 declined
+  this deliberately, on the grounds that one caller is not a pattern.
+
 - Extend from collapsed blobs to any package with a large carried patch, if
-  phase 3's baseline proves useful on the blob population first.
+  phase 5's baseline proves useful on the blob population first.
 - Distribution-layer propagation latency. Debian fixed anacron within hours;
   Ubuntu 26.10, Kali and Raspbian were still shipping affected versions a day
   later, and Ubuntu's install media freeze an affected binary permanently
@@ -411,10 +434,13 @@ None yet. Issues to be aware of while planning:
   from `docs/plans/` and from `docs/plans/index.md`; it exists only on an
   unpushed `maintenance-health` branch. The advice to reuse a shared
   baseline/corpus-delta helper from it is therefore unactionable until that
-  branch lands, and phase 3 must not be planned around it.
+  branch lands, and phase 5 must not be planned around it.
 - **PLAN-release-1.0.md** (In progress) — unaffected. Nothing here changes the
-  client's default behaviour or the bundle's schema in a way 1.0 depends on, and
-  this plan should not be allowed to delay it.
+  client's default behaviour in a way 1.0 depends on. Phase 2 does add an optional
+  per-entry key to the bundle, deliberately without bumping either schema
+  version, so an older client keeps accepting the bundle and reads the new field
+  as unknown. That is the plan's only schema effect, and this plan should not be
+  allowed to delay 1.0.
 
 ## Administration
 
