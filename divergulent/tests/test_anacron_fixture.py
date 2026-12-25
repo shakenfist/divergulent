@@ -40,10 +40,9 @@ FIXTURE_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'patches')
 PATCH = os.path.join(FIXTURE_DIR, 'anacron-2.3-46-debian-changes.patch')
 PROVENANCE = os.path.join(FIXTURE_DIR, 'anacron-2.3-46-debian-changes.provenance.json')
 
-# The normalised-body digest, written out here as well as read from the provenance file:
-# the fingerprint is the fixture's identity, and a test that only compared the body to a
-# number the same commit could edit would not notice the pair moving together.
-# The patch's changed-line counts, likewise duplicated from the provenance file.
+# The changed-line counts and the normalised-body fingerprint are written out here as well as
+# read from the provenance file: a test that only compared the body to numbers the same commit
+# could edit would not notice the pair moving together.
 EXPECTED_ADDED_LINES = 2287
 EXPECTED_REMOVED_LINES = 301
 EXPECTED_FINGERPRINT = (1, '32ba33f0da9de0f49f7a0f18ed77df10cd6870732ba28e73e8c914d44ca6dc45')

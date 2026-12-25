@@ -18,8 +18,10 @@ It groups patch names by source package and reports two disjoint populations:
 * `contains_blob` -- more than one patch, at least one of whose names starts
   with `debian-changes`.
 
-If a package appears at more than one version, only its highest version in
-Debian ordering is counted; `packages_with_multiple_versions` reports how many
+If a package appears at more than one version, only its highest version that carries
+patches, in Debian ordering, is counted (a package whose newest upload dropped
+its series has no row for that version and is classified from the last patched
+one); `packages_with_multiple_versions` reports how many
 packages that applied to.
 
 The corpus build date is the modification time of `packages.jsonl`, in UTC. A
@@ -39,12 +41,9 @@ Output: the counts to stdout and, with `--output`, the full report as sorted,
 deterministic JSON: `corpus_build_date`, `patched_packages`,
 `packages_with_multiple_versions`, `packages_examined` and each population as a sorted package list with its count.
 
-`patches.jsonl` holds only the packages the crawl found carrying a patch
-series, so `patched_packages` is the patched population, not the archive's
-source-package count, and any percentage derived from it is a share of patched
-packages. It is the number of packages carrying at least one patch (the
-corpus also holds packages that were skipped or failed to fetch, which have no
-rows in `patches.jsonl`); `packages_examined` is how
-many were classified, which differs only under `--limit`. They are separate
-fields so that a smoke run's output cannot be mistaken for a measurement of
-the whole corpus.
+`patches.jsonl` holds only packages the crawl found carrying a patch series, so
+`patched_packages` counts those and excludes the packages skipped, failed or
+patch-free; any percentage derived from it is a share of patched packages, not of
+the archive. `packages_examined` is how many were classified, which differs only
+under `--limit`; the fields are separate so a smoke run cannot be mistaken for a
+measurement of the whole corpus.

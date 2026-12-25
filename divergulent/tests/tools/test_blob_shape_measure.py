@@ -41,12 +41,8 @@ _PACKAGE_PATCHES = {
 }
 
 
-def _build_fixture_corpus(corpus_dir, package_patches, versions=None):
-    """Lay down ``patches.jsonl`` and a minimal ``packages.jsonl``.
-
-    ``versions`` maps a package to its version when that is not ``1.0-1``.
-    """
-    versions = versions or {}
+def _build_fixture_corpus(corpus_dir, package_patches):
+    """Lay down ``patches.jsonl`` (every package at version ``1.0-1``) and a minimal ``packages.jsonl``."""
     os.makedirs(corpus_dir, exist_ok=True)
 
     with open(os.path.join(corpus_dir, 'patches.jsonl'), 'w', encoding='utf-8') as handle:
@@ -54,7 +50,7 @@ def _build_fixture_corpus(corpus_dir, package_patches, versions=None):
             for index, patch_name in enumerate(patch_names):
                 handle.write(json.dumps({
                     'source_package': package,
-                    'version': versions.get(package, '1.0-1'),
+                    'version': '1.0-1',
                     'patch_name': patch_name,
                     'raw_sha256': '%s-%d' % (package, index),
                 }) + '\n')

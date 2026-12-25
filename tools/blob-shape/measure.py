@@ -37,8 +37,9 @@ _BLOB_PREFIX = 'debian-changes'
 def read_patch_names(corpus_dir: str) -> tuple[dict[str, list[str]], int]:
     """``({source_package: [patch_name, ...]}, packages_with_multiple_versions)`` from ``patches.jsonl``.
 
-    A package present at more than one version is classified from its highest version in Debian
-    ordering; the second value counts those packages.
+    A package present at more than one version is classified from its highest version *that carries
+    patches* in Debian ordering (a package whose newest upload dropped its series is classified from the last patched
+    one); the second value counts those packages. Versions are assumed parseable: they come from the archive.
     """
     path = os.path.join(corpus_dir, 'patches.jsonl')
     versions: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -47,7 +48,7 @@ def read_patch_names(corpus_dir: str) -> tuple[dict[str, list[str]], int]:
             try:
                 row = json.loads(line)
                 versions[row['source_package']][row['version']].append(row['patch_name'])
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError('%s:%d: unusable row (%s: %s)' % (path, number, type(exc).__name__, exc)) from exc
     selected = {
         package: by_version[max(by_version, key=debversion.parse)] for package, by_version in versions.items()}

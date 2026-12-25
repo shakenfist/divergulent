@@ -53,8 +53,9 @@ can claim:
 
 - **`scan_dangerous_constructs` returns zero flags on the real backdoor**, and
   the pattern table is not at fault. The change adds no exec primitive at all
-  — grepping its added lines for `execl|execve|system|popen|fork|setuid`
-  returns nothing. It assigns `jr->command = data` and reuses anacron's own
+  — grepping its added lines for the call shapes
+  `xfork|execl\(|execve\(|popen\(|setuid\(|system\(` returns nothing (a bare
+  `fork` or `system` matches added man-page and README prose, which is not code). It assigns `jr->command = data` and reuses anacron's own
   pre-existing, legitimate mail-`exec` path. There is no new dangerous
   construct to match. Widening the table would not have helped.
 - **Staleness could never have helped.** Repology reports anacron `2.3` as
