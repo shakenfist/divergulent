@@ -233,6 +233,9 @@ python3 -c "import json;print(json.load(open('divergulent/tests/fixtures/patches
   recorded digest, then the current content profile, band, fingerprint and the
   two zero-flag misses, each documented as observed behaviour rather than
   desired behaviour.
+* A section in `docs/what-is-divergulent.md` on why being up to date is not
+  being safe, qualifying that page's description of staleness as "largely
+  benign" with anacron as the worked example.
 * This findings document.
 
 Nothing in the scoring path changed: no new category, no new label, no change to

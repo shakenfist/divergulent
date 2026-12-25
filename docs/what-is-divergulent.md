@@ -42,6 +42,31 @@ A large, trusted patch set (the kernel, say) is normal. divergulent
 therefore aims to provide *visibility and ranking*, not a verdict:
 its job is to show you where the drift is and let you judge it.
 
+## Why being up to date is not being safe
+
+For bugs and published CVEs, "expected and largely benign" is a fair
+description of staleness. It says nothing about malice. Staleness asks
+"am I behind?" and divergence asks "what has been added?". An attacker
+at the distribution layer controls the packaging, not the upstream
+version number, so they can be arbitrarily malicious while remaining
+perfectly up to date.
+
+anacron is the worked example
+([CVE-2026-159651](https://www.cve.org/CVERecord?id=CVE-2026-159651)).
+On the day Debian's anacron shipped a root backdoor, Repology called
+version `2.3` `newest` in all 42 repositories that carry it. A pure
+staleness check reported the package as perfectly current, and it was:
+the backdoor had been added to the packaging, and the upstream version
+had not changed.
+
+Counting patches would not have helped either. The change arrived
+inside an existing `debian-changes` patch, a single file into which
+the package's whole Debian delta is collapsed, so the number of
+carried patches did not move. One file simply grew. That growth can be
+measured, and it is a question about divergence, not staleness, but it
+only tells you where to look. Finding the backdoor takes reading the
+change.
+
 ## Beyond counting: what *are* all these patches?
 
 Counting carried patches is only the first step. The more interesting
