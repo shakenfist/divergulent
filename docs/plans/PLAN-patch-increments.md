@@ -97,24 +97,45 @@ packages):
 - 7,592 carry **exactly one** — 40.3% of everything patched.
 
 A single patch is not the same as a collapsed blob; most single-patch packages
-carry one genuine patch. To separate them, 1,524 cached `patches` API responses
-were sampled: of the 311 with exactly one patch, **8 had that one patch named
-`debian-changes`** — 2.6%.
+carry one genuine patch. **The census is measured, not estimated — and it cost
+no fetches.** `divergulent/classify/corpus.py:241-243` already records
+`patch_name` per `(source_package, version)`, so the question is one offline
+query over the existing classification corpus
+(`shakenfist/divergulent-reviews/corpus/patches.jsonl`, 18,821 packages, 61,574
+patch rows):
 
-Scaled to trixie that is of the order of **200 packages**, not thousands.
-That estimate is soft: the sample is whatever past runs happened to touch, which
-skews toward one machine's installed set rather than the archive. Phase 1 exists
-to replace it with a real census.
+- **116 packages** carry exactly one patch whose name begins `debian-changes`.
+  0.6% of patched packages; 1.5% of the 7,876 single-patch packages the corpus
+  holds. Reproduced independently from `fingerprints.sqlite`.
+- A further **38** packages are multi-patch but carry a `debian-changes` entry
+  *alongside* real patches — a blob hiding among genuine patches, which is
+  arguably the worse shape because the count looks healthy. Total population
+  **154**.
+
+An earlier estimate of ~200, from a biased sample of 1,524 cached API responses
+(311 single-patch, 8 blob-shaped, 2.6%), over-stated it by ~1.8×. That sample is
+recorded here only because reproducing it exactly confirmed where the number came
+from; the HTTP value cache covers 3.9% of the single-patch population and is not
+a census input.
 
 The shape matters more than the number. This is a long-tail phenomenon, and the
 tail is the worrying population — old, low-attention packages maintained in git,
 which is exactly where a drive-by contributor meets a grateful maintainer. The
-sampled names make the point: anacron, oaklisp, tetrinetx, x2x, cachefilesd,
-filtergen, vala-mode-el, emacs-async.
+names make the point: anacron, oaklisp, tetrinetx, x2x, cachefilesd, filtergen,
+vala-mode-el, emacs-async.
 
-A ~200-package population is small enough that the per-upload crawl this plan
-needs is affordable without any clever engineering, which is the main reason to
-scope the work narrowly rather than build an archive-wide increment pipeline.
+**116 is well below the ~200 this plan was scoped against, which triggered the
+rescope its own success criteria demanded** (operator decision, 2026-12-25:
+rescope and reorder rather than abandon). The consequence is the phase order
+below: the cheap, certain wins come first, and the snapshot crawl is gated on
+whether the 154 are actually being read. A population this small does not
+justify building an archive-wide increment pipeline on momentum.
+
+One intersection worth recording, because it bounds a related worry: of the 28
+packages the anacron maintainer holds upload rights on or has uploaded to,
+**anacron is the only collapsed blob**. The other 27 carry no patches at all or
+carry genuine patch series. Written up in the capture at
+`maintainer-sweep/blob-shape-intersection.md`.
 
 ## Design decisions
 
@@ -163,8 +184,16 @@ otherwise.
 
 An anomalous increment is recorded as an observation in the existing ledger,
 alongside reviewability, reach, generated-content and the injection tripwire. It
-never assigns a category and never settles `security` or `malicious`, which
-remain ungessable by construction (see `docs/deterministic-rules.md`). The two
+never assigns a category, and no increment observation settles `security`.
+
+Two precisions the survey forced here. `security` *is* settled today, by the
+externally-corroborated CVE cross-reference — the documented narrow exception at
+`docs/deterministic-rules.md:36-38`, implemented in
+`divergulent/classify/record.py:544+` — so calling it unguessable is wrong as
+written; what is unguessable is intent from structure. And `malicious` is not a
+category at all: the enum is
+`('packaging', 'documentation', 'bugfix', 'security', 'feature', 'unknown')`
+(`divergulent/classify/triage.py:84`), plus `test` for the human tier. The two
 design promises of the rule engine hold here unchanged.
 
 ### Curation-side only
@@ -195,44 +224,72 @@ the blob population is done.
   empty HTTP bodies as negative findings.
 
 No new external dependency. snapshot.debian.org is a new *host* for the client
-to be polite to, and needs an entry in the per-host interval table.
+to be polite to. There is no shared per-host interval table: the intervals are
+two inline dict literals, at `divergulent/cli.py:70` and
+`divergulent/cli.py:785-786`. An unlisted host already gets
+`min_interval = 1.0` s (`divergulent/http.py:37`), so snapshot is throttled to
+1 req/s with no change at all. An entry is needed only to choose a different
+rate, and the phase that adds one must say which and why.
 
 ## Phases
 
+Reordered 2026-12-25 after the census came in at 116 (see above). The principle
+is **certainty first**: the two phases that are cheap, and whose value does not
+depend on anyone's later behaviour, land before the crawl that does.
+
 | Phase | Focus |
 |-------|-------|
-| 1. **Ground-truth fixture & census** | Land the anacron patch as the corpus's first confirmed-malicious fixture, and replace the ~200 estimate with a real archive-wide census of collapsed-blob packages. |
-| 2. **Increment reconstruction** | Fetch per-upload `.debian.tar.xz` from snapshot, reconstruct trees, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
-| 3. **Baseline & anomaly observation** | Per-package change-rate distribution; record an observation when an upload departs from it. Calibrate the threshold against the census so it does not cry wolf. |
+| 1. **Census write-up & ground-truth fixture** | Publish the measured census as a findings doc, and land the anacron patch as the corpus's first real-world confirmed-malicious fixture. |
+| 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over data already held, surfaced as a reviewability penalty. No new acquisition. |
+| 3. **Increment reconstruction** | Fetch per-upload `.debian.tar.xz` from snapshot, reconstruct trees, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
 | 4. **Increment fingerprinting & verdict reuse** | Fingerprint increments so settled verdicts carry forward instead of the whole blob being re-queued on every upload. |
-| 5. **Push audit** | Run `PUSH-AUDIT.md` over the accumulated diff of phases 1–4. |
+| 5. **Baseline & anomaly observation** | Per-package change-rate distribution; observe departures from it. **Gated** — see below. |
+| 6. **Push audit** | Run `PUSH-AUDIT.md` over the accumulated diff of phases 1–5. |
 
-Phase 1 is first because the other three cannot be validated without it. An
-anomaly detector with no known true positive cannot be calibrated, and the
-corpus's malicious base rate is currently zero — which is also a standing gap
-for the LLM tier, independent of this plan.
+**Why this order.** Phase 2 is the honest fix and is nearly free: these 116
+packages currently score as low-divergence on patch count when the right word
+for them is *opaque*. It needs none of the increment machinery, so if this plan
+stalls after phase 2 the archive is still better described than it is today.
+Phase 4 carries the benefit most likely to justify the work on cost grounds —
+today every upload of such a package re-queues the whole blob to learn about a
+two-line change, and does so forever.
 
-Phase 4 carries the benefit most likely to justify the work on cost grounds
-alone. Today every anacron upload produces a new fingerprint for the whole blob,
-so the pipeline re-reviews ~2,500 lines to learn about a two-line change, and
-does so forever. It is listed last because it depends on phase 2's increments
-being trustworthy, not because it matters least.
+**Phase 5 is explicitly gated**, and this is the lesson the census taught. Its
+value is entirely contingent on a human or model actually reading a flagged
+increment; a detector nobody reads is a cost, not a control. Before phase 5
+starts, phases 1–4 must have produced evidence that these packages are being
+reviewed at all. If they are not, phase 5 is declined in writing and the plan
+closes at phase 4 — a smaller finished plan being worth more than a larger
+abandoned one.
+
+Phase 1 is first because the others cannot be validated without it. An anomaly
+detector with no known true positive cannot be calibrated, and the corpus's
+malicious base rate is zero — which is also a standing gap for the LLM tier,
+independent of this plan.
 
 ## Execution
 
 | Phase | Plan | Outcome | Status | Merged |
 |-------|------|---------|--------|--------|
-| 1. Ground-truth fixture & census | | | Not started | |
-| 2. Increment reconstruction | | | Not started | |
-| 3. Baseline & anomaly observation | | | Not started | |
+| 1. Census write-up & ground-truth fixture | | | Not started | |
+| 2. Opacity signal | | | Not started | |
+| 3. Increment reconstruction | | | Not started | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
-| 5. Push audit | - | | Not started | |
+| 5. Baseline & anomaly observation | | | Not started | |
+| 6. Push audit | - | | Not started | |
 
 ## Success criteria
 
 * The archive-wide count of collapsed-blob packages is known and recorded, not
-  estimated. If it is far below ~200, this plan is rescoped or abandoned in
-  writing rather than built out on momentum.
+  estimated. **Met, 2026-12-25: 116 single-patch blobs plus 38 multi-patch
+  blob-carriers.** The criterion's own trigger — far below ~200 → rescope or
+  abandon in writing — fired, and the recorded decision is to rescope and
+  reorder (see Phases).
+* Collapsed-blob packages no longer score as low-divergence on patch count
+  alone. A reader of `score`/`divergence` can tell an opaque package from a
+  genuinely tidy one.
+* The 154-package population is published as a list, not just a count, so the
+  later phases have a work set and a reviewer has a reading list.
 * The anacron carried patch is in the test corpus as a confirmed-malicious
   fixture, with its provenance and the CVE recorded, and the suite asserts what
   the pipeline currently does with it — including, truthfully, that the
@@ -274,9 +331,14 @@ being trustworthy, not because it matters least.
 
 ## Open questions
 
-- **Is ~200 right?** The estimate rests on a biased 1,524-package sample.
-  Phase 1 settles it, and the answer decides whether phases 2–4 are worth
-  building.
+- ~~**Is ~200 right?**~~ **Settled: no, it is 116** (plus 38 multi-patch
+  blob-carriers), measured offline against the existing corpus. The sample
+  over-stated by ~1.8×. This drove the rescope recorded under Phases.
+- **Should the 38 multi-patch blob-carriers be treated the same as the 116?**
+  Their count looks healthy, which arguably makes them the worse shape: a blob
+  hiding among genuine patches. They were not in the plan's original framing and
+  no phase yet distinguishes them. Phase 2 should decide whether the opacity
+  signal keys on "series is one blob" or "series contains a blob".
 - **What is the right anomaly threshold, and is it per-package or global?**
   anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
   that routinely churns 500 lines per upload needs a different bar, and a
@@ -298,10 +360,15 @@ being trustworthy, not because it matters least.
 
 - Extend from collapsed blobs to any package with a large carried patch, if
   phase 3's baseline proves useful on the blob population first.
-- **Flag the collapsed-blob shape itself as a reviewability penalty.** Today
-  these packages score as tidy on patch count; they are better described as
-  opaque. This is a small, independent change that does not need the increment
-  machinery, and could be lifted out of this plan if the census comes back small.
+- Distribution-layer propagation latency. Debian fixed anacron within hours;
+  Ubuntu 26.10, Kali and Raspbian were still shipping affected versions a day
+  later, and Ubuntu's install media freeze an affected binary permanently
+  regardless of what the archive later does. A compromise outlives its own fix
+  by however long the slowest consumer takes. No amount of patch-content
+  analysis surfaces that, and it sits squarely inside this project's thesis
+  about what the distribution layer hides — so it is worth a line in the docs
+  even though it is not an increment problem. Evidence in the capture at
+  `analysis/derivative-exposure.md`.
 - Vendored-file detection: the anacron commit copied 601 lines of third-party
   code (ISC base64, glibc SHA-256) with attribution intact, and made exactly one
   substantive modification — `base64.c:50` uses a URL-safe alphabet while the
@@ -332,10 +399,13 @@ None yet. Issues to be aware of while planning:
   the ledger that plan built, and respects its two design promises. Phase 4
   changes what gets fingerprinted, which touches that plan's phase 1 work
   directly.
-- **PLAN-maintenance-health.md** — a sibling signal. Both ask whether a package
-  is well-tended; this one asks it of a single upload rather than of the
-  package's era. Worth checking for a shared baseline/corpus-delta helper before
-  phase 3 writes its own.
+- **PLAN-maintenance-health.md** — a sibling signal in intent: both ask whether
+  a package is well-tended, this one of a single upload rather than of the
+  package's era. **It is not in this tree.** The survey confirmed it is absent
+  from `docs/plans/` and from `docs/plans/index.md`; it exists only on an
+  unpushed `maintenance-health` branch. The advice to reuse a shared
+  baseline/corpus-delta helper from it is therefore unactionable until that
+  branch lands, and phase 3 must not be planned around it.
 - **PLAN-release-1.0.md** (In progress) — unaffected. Nothing here changes the
   client's default behaviour or the bundle's schema in a way 1.0 depends on, and
   this plan should not be allowed to delay it.
