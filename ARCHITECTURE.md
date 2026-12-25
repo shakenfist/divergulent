@@ -103,10 +103,24 @@ never leaves the machine.
     `apt_patches`' uncapped fetch) into a resumable, content-addressed
     corpus of raw patch bodies, capturing each package's
     `debian/changelog` last-upload date and one-line `debian/control`
-    description synopsis for review-time display.
+    description synopsis for review-time display. It reads **quilt
+    series only**: a source in the `1.0` format carries one combined
+    `.diff.gz` rather than named patches, and nothing here decomposes
+    it, so such a package contributes no fingerprints and is reported
+    as skipped rather than dropped silently. The first crawl skipped
+    none of 18,822 packages, so the boundary costs nothing today.
   - `fingerprint.py` — the pure, versioned `normalise()`/`fingerprint()`
     (canonical v1 = `strip_path`, `keep_context`); the identity every
-    later stage keys on.
+    later stage keys on. `keep_context` is deliberate: two patches with
+    identical `+`/`-` lines in different surrounding code are different
+    changes, and `drop_context` merged about 1,200 such pairs. The
+    distinct count barely moves across the four variants (under 2.5%),
+    so the measurement does not rest on the choice. Note that v1 drops
+    mode lines as decoration, so a permission-only patch normalises to
+    an empty body and every one of them shares the fingerprint of the
+    empty string — which clusters "changes nothing but file modes"
+    correctly, but means that fingerprint is a class rather than a
+    patch.
   - `measure.py` — deduplicates into a sqlite fingerprint index (a
     `patch` table plus a `package` table carrying the changelog date,
     `.dsc` binary names and control synopsis). Measured ≈61.5k carried

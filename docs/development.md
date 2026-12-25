@@ -143,6 +143,16 @@ concurrent connections to sources.debian.org is paid weekly, not daily.
 Multiplying concurrent crawls, as a multi-release build matrix would,
 is where that balance needs revisiting.
 
+The signing jobs share a self-hosted runner label with workflows that a
+`pull_request` can reach, and that was examined and accepted rather than
+overlooked: a pull request job could only reach a signing job by
+persisting state into it, and it cannot, because these runners are
+ephemeral and a fork pull request gets no CI at all until a maintainer
+approves it. Both halves are properties of the runner estate rather than
+of this repository, so neither is visible in the tree — which is why the
+reasoning is written here. A change to either, a long-lived runner or a
+relaxed approval policy, puts the signing path back in question.
+
 **Do not read politeness off a run's duration.** Scheduled
 `build-cache.yml` runs report wall-clock durations from four minutes to
 over seven hours, and almost none of it is crawling. A run of the

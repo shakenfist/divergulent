@@ -13,9 +13,9 @@ precedence order), and each supporting axis in its own module under
 they come from the June 2026 measurement of the Debian trixie corpus
 — 60,640 distinct patch fingerprints (61,572 carried-patch
 occurrences) — recorded in
-[the deterministic-classification findings](plans/PLAN-patch-classification-phase-02-findings.md)
+[the deterministic-classification findings](https://github.com/shakenfist/divergulent/blob/137936a6a6593ffa7da940dd0a914afd5cfefa3c/docs/plans/PLAN-patch-classification-phase-02-findings.md)
 and
-[the ledger-build findings](plans/PLAN-patch-classification-phase-03-findings.md).
+[the ledger-build findings](https://github.com/shakenfist/divergulent/blob/e1bee79cdb79852ea15cebb7f8303d83f40b7b1b/docs/plans/PLAN-patch-classification-phase-03-findings.md).
 They are indicative, not live: rerunning against a newer corpus will
 shift them somewhat.
 
@@ -175,7 +175,7 @@ This rule has a story the others don't: it was added *after* the
 first full corpus run, when operating the LLM triage tier showed
 ~15% of the residue touched only test files — the one deterministic
 pattern the residue still contained
-([the LLM-triage operating findings](plans/PLAN-patch-classification-phase-04-findings.md)).
+([the LLM-triage operating findings](https://github.com/shakenfist/divergulent/blob/4f2f8bf2b3b3480c132db63f556a96338bd284c8/docs/plans/PLAN-patch-classification-phase-04-findings.md)).
 It was rolled out with the non-destructive `ledger record` pass,
 which superseded exactly the affected fingerprints' decisions and
 nothing else. It is the working example of how a new rule enters the

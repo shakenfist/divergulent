@@ -76,4 +76,4 @@ recurring operator loop, its cadence and its costs are in
 deterministic rule — what it matches, its precedence, and its measured
 corpus hit rate — is in
 [deterministic-rules.md](deterministic-rules.md); and the plan history is in
-[plans/PLAN-patch-classification.md](plans/PLAN-patch-classification.md).
+[the retired patch-classification plan](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md).
