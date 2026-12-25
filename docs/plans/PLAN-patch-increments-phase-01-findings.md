@@ -128,8 +128,8 @@ responses, of which 311 were single-patch and 8 blob-shaped, 2.6% (recorded in
 the cache holds whatever earlier runs happened to fetch, covering 3.9% of the
 single-patch population, and nothing makes that slice representative.
 
-**The measured answer is 116, so the estimate over-stated the population by
-roughly 1.8×.** That is why the plan was rescoped rather than executed as
+**The measured answer, in the 2026-06-21 corpus, is 116, so the estimate
+over-stated the population by roughly 1.8×.** That is why the plan was rescoped rather than executed as
 written: its own success criterion said a count far below ~200 must trigger a
 rescope or an abandonment in writing, and the recorded decision was to rescope
 and reorder — the cheap, certain work first, and the snapshot crawl gated on
