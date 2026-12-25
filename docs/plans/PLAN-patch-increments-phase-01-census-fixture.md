@@ -82,7 +82,7 @@ any *label* — see decision 2.
 `PYTHONPATH=. python3 tools/generated-marking/measure.py <corpus> --output ...`,
 with results committed as evidence (`results-full-corpus.json`, 2,825 lines) and
 cited by a findings doc. Offline-tested by
-`divergulent/tests/test_generated_measure.py`, which builds a tiny fixture
+`divergulent/tests/tools/test_generated_measure.py`, which builds a tiny fixture
 corpus in a tempdir and loads the script via `importlib` — no subprocess, no
 real corpus, and the real-corpus run is done by hand. `AGENTS.md:246` states the
 scripts-in-`tools/` rule. `corpus` and `measure` are deliberately *not*
@@ -154,7 +154,7 @@ which is not in this tree. A later step should not redo these.
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
 | 1a | medium | sonnet | none | Write `tools/blob-shape/measure.py` + `README.md`, mirroring `tools/generated-marking/measure.py` in shape (argparse over a corpus directory, `--output` JSON, `--limit`). It reads `patches.jsonl` from the corpus dir, groups `patch_name` by `source_package`, and emits two lists: `single_blob` (exactly one patch, name starts `debian-changes`) and `contains_blob` (>1 patch, any name starts `debian-changes`), plus counts and the corpus's own build date from `packages.jsonl` mtime. No network, no sqlite requirement — jsonl only, so it runs against a corpus without a built index. House style: single quotes, 120 cols, double-quoted docstrings. |
-| 1b | medium | sonnet | none | Add `divergulent/tests/test_blob_shape_measure.py`, mirroring `divergulent/tests/test_generated_measure.py` exactly: build a tiny fixture corpus (a handful of `patches.jsonl` rows covering single-blob, contains-blob, single-genuine-patch and multi-genuine-patch cases) in a tempdir, load `measure.py` via `importlib`, assert the two lists. Fully offline, no subprocess. |
+| 1b | medium | sonnet | none | Add `divergulent/tests/tools/test_blob_shape_measure.py`, mirroring `divergulent/tests/tools/test_generated_measure.py` exactly: build a tiny fixture corpus (a handful of `patches.jsonl` rows covering single-blob, contains-blob, single-genuine-patch and multi-genuine-patch cases) in a tempdir, load `measure.py` via `importlib`, assert the two lists. Fully offline, no subprocess. |
 | 1c | low | haiku | none | Run the script against `/srv/kasm_profiles/mikal/vscode/src/shakenfist/divergulent-reviews/corpus` and commit the output as `tools/blob-shape/results-trixie-corpus.json`. Do not hand-edit the result. Report the two counts; they must be 116 and 38. |
 | 1d | medium | sonnet | none | Add the fixture: copy `debian-changes` for anacron 2.3-46 from the capture at `/home/mikal/src/private/divergulent-incidents/incidents/2026-12-anacron-backdoor/snapshot/unpacked/2.3-46/debian/patches/debian-changes` to `divergulent/tests/fixtures/patches/anacron-2.3-46-debian-changes.patch`, and write the sibling `.provenance.json` per decision 4. Record SHA-256 of the patch file and capture commit `bf95562`. Do not alter the patch body in any way — not whitespace, not line endings; the fingerprint depends on it. |
 | 1e | high | opus | none | Add `divergulent/tests/test_anacron_fixture.py` asserting the pipeline's current behaviour on that fixture: `content.profile` gives added=2287 / removed=301; `reviewability.classify` gives `large`; `rules.scan_dangerous_constructs` returns **zero** flags; `injection.scan_injection` returns zero; `fingerprint.fingerprint` gives `(1, '32ba33f0da9de0f49f7a0f18ed77df10cd6870732ba28e73e8c914d44ca6dc45')`. The test's docstring must say plainly that the zero-flag assertions are recording a *known miss on real malicious code*, not desired behaviour, and must not use the word `malicious` in any string that could reach user-visible output (see `test_review_web.py:1043`). High effort because the framing of this test is the point of the phase. |
@@ -181,7 +181,7 @@ Falsifiable items only:
       directory with no network access.
 - [ ] `tools/blob-shape/results-trixie-corpus.json` is committed and reports
       `single_blob` = 116 and `contains_blob` = 38.
-- [ ] `divergulent/tests/test_blob_shape_measure.py` passes with no network, and
+- [ ] `divergulent/tests/tools/test_blob_shape_measure.py` passes with no network, and
       fails if the predicate is changed to match any single patch.
 - [ ] `divergulent/tests/fixtures/patches/anacron-2.3-46-debian-changes.patch`
       has SHA-256 equal to the value recorded in its `.provenance.json`, and that

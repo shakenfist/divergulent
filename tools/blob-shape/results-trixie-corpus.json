@@ -42,6 +42,8 @@
   "contains_blob_count": 38,
   "corpus_build_date": "2026-06-21T08:39:27+00:00",
   "packages_examined": 18821,
+  "packages_with_multiple_versions": 0,
+  "patched_packages": 18821,
   "single_blob": [
     "aggressive-indent-mode",
     "alpine-chroot-install",
@@ -160,6 +162,5 @@
     "zenburn-emacs",
     "zurl"
   ],
-  "single_blob_count": 116,
-  "total_packages": 18821
+  "single_blob_count": 116
 }

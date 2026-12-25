@@ -12,7 +12,7 @@ import tempfile
 import testtools
 
 _MEASURE_PATH = os.path.join(
-    os.path.dirname(__file__), '..', '..', 'tools', 'blob-shape', 'measure.py')
+    os.path.dirname(__file__), '..', '..', '..', 'tools', 'blob-shape', 'measure.py')
 
 
 def _load_measure():
@@ -41,8 +41,12 @@ _PACKAGE_PATCHES = {
 }
 
 
-def _build_fixture_corpus(corpus_dir, package_patches):
-    """Lay down ``patches.jsonl`` and a minimal ``packages.jsonl``."""
+def _build_fixture_corpus(corpus_dir, package_patches, versions=None):
+    """Lay down ``patches.jsonl`` and a minimal ``packages.jsonl``.
+
+    ``versions`` maps a package to its version when that is not ``1.0-1``.
+    """
+    versions = versions or {}
     os.makedirs(corpus_dir, exist_ok=True)
 
     with open(os.path.join(corpus_dir, 'patches.jsonl'), 'w', encoding='utf-8') as handle:
@@ -50,7 +54,7 @@ def _build_fixture_corpus(corpus_dir, package_patches):
             for index, patch_name in enumerate(patch_names):
                 handle.write(json.dumps({
                     'source_package': package,
-                    'version': '1.0-1',
+                    'version': versions.get(package, '1.0-1'),
                     'patch_name': patch_name,
                     'raw_sha256': '%s-%d' % (package, index),
                 }) + '\n')
@@ -101,13 +105,82 @@ class BlobShapeMeasureTestCase(testtools.TestCase):
     # -- corpus size versus walk size ---------------------------------------
 
     def test_full_walk_examines_the_whole_corpus(self):
-        self.assertEqual(len(_PACKAGE_PATCHES), self.report['total_packages'])
+        self.assertEqual(len(_PACKAGE_PATCHES), self.report['patched_packages'])
         self.assertEqual(len(_PACKAGE_PATCHES), self.report['packages_examined'])
 
     def test_limit_narrows_the_walk_but_not_the_corpus_size(self):
         report = measure.build_report(self.corpus_dir, limit=2)
-        self.assertEqual(len(_PACKAGE_PATCHES), report['total_packages'])
+        self.assertEqual(len(_PACKAGE_PATCHES), report['patched_packages'])
         self.assertEqual(2, report['packages_examined'])
         # The first two in name order are alpha-single-suffixed and bravo-contains.
         self.assertEqual(['alpha-single-suffixed'], report['single_blob'])
         self.assertEqual(['bravo-contains'], report['contains_blob'])
+
+
+class MultiVersionTestCase(testtools.TestCase):
+
+    def _report(self, rows):
+        """``rows`` is ``[(package, version, [patch_name, ...]), ...]``."""
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        _build_fixture_corpus(tempdir.name, {})
+        with open(os.path.join(tempdir.name, 'patches.jsonl'), 'w', encoding='utf-8') as handle:
+            for package, version, names in rows:
+                for name in names:
+                    handle.write(json.dumps({'source_package': package, 'version': version, 'patch_name': name}) + '\n')
+        return tempdir.name, measure.build_report(tempdir.name)
+
+    def test_newest_version_in_debian_order_is_classified(self):
+        # 1.10-1 is newer than 1.9-1, though it sorts first as a string.
+        _, report = self._report([
+            ('pkg', '1.9-1', ['debian-changes']),
+            ('pkg', '1.10-1', ['fix.patch', 'other.patch']),
+        ])
+        self.assertEqual([], report['single_blob'])
+        self.assertEqual([], report['contains_blob'])
+        self.assertEqual(1, report['packages_with_multiple_versions'])
+
+    def test_epoch_and_tilde_ordering(self):
+        _, report = self._report([
+            ('epoch', '1:0.1-1', ['debian-changes']),
+            ('epoch', '9.0-1', ['fix.patch']),
+            ('tilde', '2.0~rc1-1', ['fix.patch']),
+            ('tilde', '2.0-1', ['debian-changes']),
+        ])
+        self.assertEqual(['epoch', 'tilde'], report['single_blob'])
+
+    def test_single_version_packages_are_not_counted(self):
+        self.assertEqual(0, measure.build_report(self._report([])[0])['packages_with_multiple_versions'])
+
+
+class MainTestCase(testtools.TestCase):
+
+    def setUp(self):
+        super().setUp()
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        self.tempdir = tempdir.name
+        self.corpus_dir = os.path.join(self.tempdir, 'corpus')
+        _build_fixture_corpus(self.corpus_dir, _PACKAGE_PATCHES)
+
+    def test_output_is_deterministic_sorted_json(self):
+        first = os.path.join(self.tempdir, 'first.json')
+        second = os.path.join(self.tempdir, 'second.json')
+        self.assertEqual(0, measure.main([self.corpus_dir, '--output', first]))
+        self.assertEqual(0, measure.main([self.corpus_dir, '--output', second]))
+        with open(first, 'rb') as handle:
+            first_bytes = handle.read()
+        with open(second, 'rb') as handle:
+            self.assertEqual(first_bytes, handle.read())
+        self.assertTrue(first_bytes.endswith(b'}\n'))
+        loaded = json.loads(first_bytes)
+        self.assertEqual(json.dumps(loaded, sort_keys=True, indent=2) + '\n', first_bytes.decode('utf-8'))
+
+    def test_missing_corpus_exits_2(self):
+        self.assertEqual(2, measure.main([os.path.join(self.tempdir, 'nowhere')]))
+
+    def test_malformed_row_names_its_line(self):
+        with open(os.path.join(self.corpus_dir, 'patches.jsonl'), 'a', encoding='utf-8') as handle:
+            handle.write('{not json\n')
+        exc = self.assertRaises(ValueError, measure.build_report, self.corpus_dir)
+        self.assertIn('patches.jsonl:%d:' % (sum(len(v) for v in _PACKAGE_PATCHES.values()) + 1), str(exc))

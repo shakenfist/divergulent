@@ -33,6 +33,7 @@ from divergulent.classify import fingerprint
 from divergulent.classify import injection
 from divergulent.classify import reviewability
 from divergulent.classify import rules
+from divergulent.classify import triage
 
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'patches')
@@ -42,6 +43,9 @@ PROVENANCE = os.path.join(FIXTURE_DIR, 'anacron-2.3-46-debian-changes.provenance
 # The normalised-body digest, written out here as well as read from the provenance file:
 # the fingerprint is the fixture's identity, and a test that only compared the body to a
 # number the same commit could edit would not notice the pair moving together.
+# The patch's changed-line counts, likewise duplicated from the provenance file.
+EXPECTED_ADDED_LINES = 2287
+EXPECTED_REMOVED_LINES = 301
 EXPECTED_FINGERPRINT = (1, '32ba33f0da9de0f49f7a0f18ed77df10cd6870732ba28e73e8c914d44ca6dc45')
 
 
@@ -84,8 +88,10 @@ class AnacronFixtureContentTestCase(testtools.TestCase):
         self.profile = content.profile(_patch_text())
 
     def test_added_and_removed_lines(self):
-        self.assertEqual(self.expected['content_profile']['added'], self.profile.added_lines)
-        self.assertEqual(self.expected['content_profile']['removed'], self.profile.removed_lines)
+        self.assertEqual(EXPECTED_ADDED_LINES, self.expected['content_profile']['added'])
+        self.assertEqual(EXPECTED_REMOVED_LINES, self.expected['content_profile']['removed'])
+        self.assertEqual(EXPECTED_ADDED_LINES, self.profile.added_lines)
+        self.assertEqual(EXPECTED_REMOVED_LINES, self.profile.removed_lines)
 
     def test_reviewability_band(self):
         """2,588 changed lines land in ``large``: LLM-scored with the diff capped.
@@ -139,5 +145,7 @@ class AnacronFixtureKnownMissTestCase(testtools.TestCase):
         """
         self.assertEqual(0, _provenance()['expected']['injection_flags'])
         text = _patch_text()
-        self.assertEqual([], injection.scan_injection(text, region=injection.DIFF_REGION))
-        self.assertEqual([], injection.scan_injection(text, region=injection.HEADER_REGION))
+        diff_region = triage.diff_body(text)
+        header_region = text[:len(text) - len(diff_region)] if diff_region else text
+        self.assertEqual([], injection.scan_injection(diff_region, region=injection.DIFF_REGION))
+        self.assertEqual([], injection.scan_injection(header_region, region=injection.HEADER_REGION))

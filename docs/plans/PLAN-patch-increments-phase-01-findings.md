@@ -8,7 +8,7 @@ package list, the estimate it retired, the maintainer intersection, and what the
 fixture demonstrates about the pipeline as shipped.
 
 Measured offline against the existing classification corpus at
-`shakenfist/divergulent-reviews/corpus` — **18,821 packages, from a corpus built
+`shakenfist/divergulent-reviews/corpus` — **18,821 packages carrying at least one patch, from a corpus built
 2026-06-21T08:39:27+00:00** — with `tools/blob-shape/measure.py`, which reads
 `patches.jsonl` and nothing else: no network, no sqlite index, no fetches. The
 master plan records that corpus as holding 61,574 patch rows. The committed
@@ -29,7 +29,7 @@ against a rsynced corpus and gets a different date for the same data.
 
 ## The two populations
 
-Both as of the 2026-06-21 corpus, over the 18,821 packages it holds:
+Both as of the 2026-06-21 corpus, over the 18,821 packages in it that carry at least one patch:
 
 | Population | Series shape | Count | Field in the result JSON |
 |---|---|---|---|
@@ -37,7 +37,7 @@ Both as of the 2026-06-21 corpus, over the 18,821 packages it holds:
 | Blob among patches | more than one patch, at least one beginning `debian-changes` | **38** | `contains_blob_count` |
 
 Total **154** packages carrying a `debian-changes` blob as of 2026-06-21. The
-116 are 0.6% of the 18,821 packages examined (116 / 18821). The populations are
+116 are 0.6% of the 18,821 packages carrying at least one patch (116 / 18821). The populations are
 disjoint by construction, so phase work can take either or both without
 re-running the measurement.
 
@@ -213,18 +213,18 @@ python3 -c "import json;print(json.load(open('divergulent/tests/fixtures/patches
 
 ## What shipped
 
-* `tools/blob-shape/measure.py` — the census tool: standard library only,
-  offline, reads `patches.jsonl`, reports the two populations separately, and
-  keeps `total_packages` and `packages_examined` as distinct fields so a
+* `tools/blob-shape/measure.py` — the census tool: offline (run with `PYTHONPATH=.`), reads `patches.jsonl`, reports the two populations separately, and
+  keeps `patched_packages` and `packages_examined` as distinct fields so a
   `--limit` smoke run cannot be mistaken for a measurement of the archive.
 * `tools/blob-shape/README.md` — usage, the two predicates, and the mtime
   caveat on the corpus build date.
 * `tools/blob-shape/results-trixie-corpus.json` — the committed evidence for
-  every count here: counts, both full package lists, corpus size and build date.
-* `divergulent/tests/test_blob_shape_measure.py` — offline coverage over a tiny
+  every count here: counts, both full package lists, patched-package count,
+  multi-version count and build date.
+* `divergulent/tests/tools/test_blob_shape_measure.py` — offline coverage over a tiny
   fixture corpus built in a tempdir, loading the script via `importlib`; covers
   single-blob, blob-among-patches, single-genuine-patch and multi-genuine-patch
-  series, and the corpus-size/examined-count distinction.
+  series, and the patched-count/examined-count distinction.
 * `divergulent/tests/fixtures/patches/anacron-2.3-46-debian-changes.patch` and
   `…-debian-changes.provenance.json` — the first file-based patch fixture in the
   repository, establishing the convention later fixtures follow: the patch body
