@@ -5,6 +5,9 @@
 - Run the unit tests: `tox -epy3` (stestr + testtools).
 - Run lint: `tox -eflake8` (flake8, max line length 120; checks the
   current change).
+- Tests of `tools/`, the workflows and lint configuration go in
+  `divergulent/tests/tools/`; fixtures both suites need go in
+  `divergulent/tests/`, above both (`diff_fixtures.py`).
 - Tests must pass **offline** — no calls to live external services.
   Mock external effects or use recorded fixtures
   (`divergulent/tests/fixtures/`). The `dpkg-query` call in

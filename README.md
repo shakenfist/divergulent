@@ -82,6 +82,7 @@ directory:
 Project reference files:
 
 - [ARCHITECTURE.md](https://github.com/shakenfist/divergulent/blob/develop/ARCHITECTURE.md) - A module-by-module tour of the code
+- [SECURITY.md](https://github.com/shakenfist/divergulent/blob/develop/SECURITY.md) - Reporting vulnerabilities and what is in scope
 - [AGENTS.md](https://github.com/shakenfist/divergulent/blob/develop/AGENTS.md) - Build, test, and style conventions
 
 ## License
