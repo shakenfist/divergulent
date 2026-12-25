@@ -1,8 +1,8 @@
 # Blob-shape measurement
 
 Counts the source packages whose Debian changes arrive as a `debian-changes`
-blob: one patch file holding changes that were not split into a quilt series,
-under a name that says nothing about what it does. This is a measurement tool,
+blob: one quilt series entry holding the package's whole delta, as
+`single-debian-patch` produces, under a name that says nothing about what it does. This is a measurement tool,
 not shipped classifier code. No ledger writes, no scoring, no network.
 
 ## measure.py

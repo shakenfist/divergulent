@@ -70,6 +70,12 @@ class BlobShapeMeasureTestCase(testtools.TestCase):
         _build_fixture_corpus(self.corpus_dir, _PACKAGE_PATCHES)
         self.report = measure.build_report(self.corpus_dir)
 
+    def test_corpus_build_date_is_the_packages_mtime_in_utc(self):
+        packages = os.path.join(self.corpus_dir, 'packages.jsonl')
+        os.utime(packages, (1750000000, 1750000000))
+        os.utime(os.path.join(self.corpus_dir, 'patches.jsonl'), (1700000000, 1700000000))
+        self.assertEqual('2025-06-15T15:06:40+00:00', measure.build_report(self.corpus_dir)['corpus_build_date'])
+
     # -- the two populations ------------------------------------------------
 
     def test_single_blob_is_exactly_the_lone_blob_packages(self):
@@ -157,6 +163,15 @@ class MultiVersionTestCase(testtools.TestCase):
         self.assertEqual(['dup'], report['single_blob'])
         self.assertEqual([], report['contains_blob'])
 
+    def test_non_string_patch_name_names_the_row(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        _build_fixture_corpus(tempdir.name, {})
+        with open(os.path.join(tempdir.name, 'patches.jsonl'), 'w', encoding='utf-8') as handle:
+            handle.write(json.dumps({'source_package': 'bad', 'version': '1.0-1', 'patch_name': None}) + '\n')
+        exc = self.assertRaises(ValueError, measure.build_report, tempdir.name)
+        self.assertIn('patches.jsonl:1:', str(exc))
+
     def test_unparseable_version_names_the_row(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
@@ -189,6 +204,10 @@ class MainTestCase(testtools.TestCase):
         self.assertTrue(first_bytes.endswith(b'}\n'))
         loaded = json.loads(first_bytes)
         self.assertEqual(json.dumps(loaded, sort_keys=True, indent=2) + '\n', first_bytes.decode('utf-8'))
+
+    def test_non_positive_limit_exits_2(self):
+        self.assertEqual(2, measure.main([self.corpus_dir, '--limit', '-5']))
+        self.assertEqual(2, measure.main([self.corpus_dir, '--limit', '0']))
 
     def test_missing_corpus_exits_2(self):
         self.assertEqual(2, measure.main([os.path.join(self.tempdir, 'nowhere')]))

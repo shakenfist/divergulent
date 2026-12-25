@@ -36,6 +36,10 @@ Both as of the 2026-06-21 corpus, over the 18,821 packages in it that carry at l
 | Collapsed blob | exactly one patch, name begins `debian-changes` | **116** | `single_blob_count` |
 | Blob among patches | more than one patch, at least one beginning `debian-changes` | **38** | `contains_blob_count` |
 
+Membership is decided by the name prefix alone, so both counts are upper bounds: a genuine
+single-purpose patch whose name begins `debian-changes` would be counted, and the precision of the
+predicate was not measured.
+
 Total **154** packages carrying a `debian-changes` blob as of 2026-06-21. The
 116 are 0.6% of the 18,821 packages carrying at least one patch (116 / 18821). The populations are
 disjoint by construction, so phase work can take either or both without

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Count the packages in a patch corpus whose Debian changes are a ``debian-changes`` blob.
 
-A patch named ``debian-changes*`` is what a source package carries when its Debian changes were
-not split into a quilt series, so one file holds them all and its name says nothing about what it
-does. This walks ``<corpus_dir>/patches.jsonl``, groups the patch names by source package, and
+A patch named ``debian-changes*`` is one quilt series entry holding a source package's whole Debian
+delta, as ``single-debian-patch`` produces, under a name that says nothing about what it does.
+This walks ``<corpus_dir>/patches.jsonl``, groups the patch names by source package, and
 reports two disjoint populations:
 
 * ``single_blob`` -- the package carries exactly one patch and it is a ``debian-changes`` blob;
@@ -50,6 +50,8 @@ def read_patch_names(corpus_dir: str) -> tuple[dict[str, list[str]], int]:
                 row = json.loads(line)
                 package, version, patch_name = row['source_package'], row['version'], row['patch_name']
                 debversion.parse(version)
+                if not isinstance(patch_name, str):
+                    raise TypeError('patch_name is not a string')
                 if patch_name not in versions[package][version]:
                     versions[package][version].append(patch_name)
             except (ValueError, KeyError, TypeError) as exc:
@@ -118,6 +120,9 @@ def main(argv=None) -> int:
     parser.add_argument('--output', default=None, help='write the full JSON report to this path')
     parser.add_argument('--limit', type=int, default=None, help='classify only the first N packages (smoke runs)')
     args = parser.parse_args(argv)
+    if args.limit is not None and args.limit < 1:
+        print('error: --limit must be at least 1', file=sys.stderr)
+        return 2
 
     for name in ('patches.jsonl', 'packages.jsonl'):
         path = os.path.join(args.corpus_dir, name)

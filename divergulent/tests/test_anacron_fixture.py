@@ -25,6 +25,7 @@ classified, exactly as the pipeline reads it.
 import hashlib
 import json
 import os
+import unittest
 
 import testtools
 
@@ -46,6 +47,12 @@ PROVENANCE = os.path.join(FIXTURE_DIR, 'anacron-2.3-46-debian-changes.provenance
 EXPECTED_ADDED_LINES = 2287
 EXPECTED_REMOVED_LINES = 301
 EXPECTED_FINGERPRINT = (1, '32ba33f0da9de0f49f7a0f18ed77df10cd6870732ba28e73e8c914d44ca6dc45')
+
+
+def setUpModule():
+    # The fixture directory is pruned from the sdist, so an sdist-based run has nothing to read.
+    if not os.path.exists(PATCH):
+        raise unittest.SkipTest('patch fixtures are not shipped in the sdist')
 
 
 def _patch_bytes():

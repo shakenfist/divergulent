@@ -8,6 +8,9 @@
 - Tests of `tools/`, the workflows and lint configuration go in
   `divergulent/tests/tools/`; fixtures both suites need go in
   `divergulent/tests/`, above both (`diff_fixtures.py`).
+- Large or real patch bodies go in `divergulent/tests/fixtures/patches/` byte-exact, with a sibling
+  `<name>.provenance.json` carrying origin and expected outcomes; the directory is pruned from the sdist
+  (see its README).
 - Tests must pass **offline** — no calls to live external services.
   Mock external effects or use recorded fixtures
   (`divergulent/tests/fixtures/`). The `dpkg-query` call in

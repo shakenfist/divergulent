@@ -140,7 +140,8 @@ which is not in this tree. A later step should not redo these.
    URL, CVE, SHA-256, capture commit and the expected-outcome fields. Loading
    follows the existing idiom. Note `pyproject.toml:79-81` excludes
    `divergulent.tests*` from the wheel, so the fixture ships in git and the sdist
-   but never in the wheel — correct for a test fixture.
+   but never in the wheel — correct for a test fixture. (Superseded for the sdist:
+   `MANIFEST.in` prunes the fixture directory, and the anacron test skips when it is absent.)
 
 5. **The census script reports both populations separately** — `single-blob` and
    `contains-blob` — so phase 2 can choose without re-running it.
