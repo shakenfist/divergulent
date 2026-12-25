@@ -71,9 +71,11 @@ never leaves the machine.
   version while the installed version carries an epoch and a Debian
   revision, so comparing the two whole would call packages behind that
   are not: only `parse(...).upstream_version` may be compared. And the
-  bar is the entry whose status is `newest`, never `devel` or
-  `rolling`, because a pre-release upstream would otherwise report
-  every distribution on earth as stale. `RepologySource`
+  bar is preferably the entry whose status is `newest`, and a `devel` or
+  `rolling` entry is never preferred over it, because a pre-release
+  upstream would otherwise report every distribution on earth as stale.
+  When no `newest` entry exists it falls back to the maximum parseable
+  version among the non-ignored entries, which can be a pre-release. `RepologySource`
   resolves one package at a time via the `project-by` resolver, caching
   each result for ~24h; the whole-machine commands and `show` both use
   it. A whole-archive sweep was tried in its place and reverted as a

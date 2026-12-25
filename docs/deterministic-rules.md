@@ -559,7 +559,11 @@ That zero is the finding, not a failed experiment. There is no
 known-positive corpus to measure recall against, so what proves the scan
 fires at all is a synthetic positive per family — which is why
 `test_injection.py` carries one for each, and why a family added without
-one is untested however plausible its pattern looks. The argument for
+one is untested however plausible its pattern looks. A synthetic
+positive proves the pattern matches, not that it matches *as a diff
+line*: `chat-template-marker`'s turn-marker pattern cannot fire on an
+added line at all (issue #98), a pre-existing recall gap whose fix is a
+recall increase and so wants its own false-positive check. The argument for
 running a scan whose real-world base rate is zero is the asymmetry: a
 false positive costs one human review, which is the system's designed
 behaviour, while a false negative leaves things exactly as they are

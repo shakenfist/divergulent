@@ -17,7 +17,7 @@ the next steps that work planned have since shipped: Debian BTS
 cross-referencing and the patch-hygiene assessment are described in
 [patch-classification.md](patch-classification.md). See
 [plans/index.md](plans/index.md) for the plan index. The one piece of
-that plan still unbuilt is reading Debian's own Lintian patch-hygiene
+the patch-hygiene assessment still unbuilt is reading Debian's own Lintian patch-hygiene
 tags, tracked as issue
 [#172](https://github.com/shakenfist/divergulent/issues/172).
 

@@ -126,9 +126,9 @@ of querying the network, falling back to live lookups only for what the
 bundle does not cover:
 
 ```bash
-divergulent score --bundle cache-debian13.json.gz       # both axes from the bundle
-divergulent staleness --bundle cache-debian13.json.gz
-divergulent divergence --bundle cache-debian13.json.gz
+divergulent score --bundle cache-trixie.json.gz       # both axes from the bundle
+divergulent staleness --bundle cache-trixie.json.gz
+divergulent divergence --bundle cache-trixie.json.gz
 ```
 
 The bundle is read locally (your package list never leaves the machine)
@@ -180,7 +180,7 @@ megabytes.
 
 **A bundle count can exceed what `show` lists, legitimately.** If you
 compare the two you may find, for example, a bundle saying `bash` has 20
-patches while `divergulent show bash` lists 19. Both are right: the
+patches (bash 5.2.37-2, in the bundle built 2026-09-03) while `divergulent show bash` lists 19. Both are right: the
 patches API renders at most 60 entries and sometimes drops one it cannot
 display, so the count comes from the API's own `count` field — the real
 `debian/patches/series` length — while `show` can only describe the
