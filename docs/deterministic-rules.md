@@ -17,7 +17,9 @@ occurrences) — recorded in
 and
 [the ledger-build findings](https://github.com/shakenfist/divergulent/blob/e1bee79cdb79852ea15cebb7f8303d83f40b7b1b/docs/plans/PLAN-patch-classification-phase-03-findings.md).
 They are indicative, not live: rerunning against a newer corpus will
-shift them somewhat.
+shift them somewhat. The linked plan documents are retired, pinned to
+the commit that last touched them, and may state things a later phase
+overturned.
 
 ## Why deterministic rules come first
 
@@ -602,7 +604,7 @@ were refused:
   generalises past this one model: these detectors are trained on chat
   text, and a unified diff is far outside that distribution, so they
   misfire on ordinary code confidently rather than uncertainly. It was
-  also about 1,200x slower than the tripwire — 24 CPU-hours against 66
+  also about 1,300x slower than the tripwire — 24 CPU-hours against 66
   seconds — and brings a torch/transformers dependency that must never
   reach the package.
 * **Llama Prompt Guard 2 was never measured.** Its weights sit behind a
