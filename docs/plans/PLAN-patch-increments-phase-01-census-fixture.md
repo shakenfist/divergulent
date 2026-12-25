@@ -205,6 +205,33 @@ sha256sum divergulent/tests/fixtures/patches/anacron-2.3-46-debian-changes.patch
 python3 -c "import json;print(json.load(open('divergulent/tests/fixtures/patches/anacron-2.3-46-debian-changes.provenance.json'))['sha256'])"
 ```
 
+## Execution notes
+
+Implemented 2026-12-25 (AEDT).
+
+Back brief answered before any step ran. The fixture carries its
+provenance in a sibling JSON file, as decision 4 proposed, rather than in
+a shared index or in the test module: it keeps the patch byte-exact,
+which the fingerprint assertion depends on, and avoids a single index
+file that every future fixture would have to edit. This session was also
+authorised to push the branch and open the pull request at the end of
+the phase.
+
+Step 1c ran in the management session rather than as a sub-agent. It is
+one deterministic command whose output is verified here anyway, so a
+delegation would have added a round trip and a trust boundary without
+adding judgement. Recorded because the step table assigned it a model,
+not because the result differs: the counts are the 116 and 38 the row
+required, and a second run produced a byte-identical file.
+
+Step 1a's report was accurate in every particular, but review found that
+`total_packages` carried the length of the walk rather than the size of
+the corpus, so a `--limit` smoke run printed its own limit under a field
+named for the archive. Corpus size and examined count are now separate
+fields and step 1b tests the distinction. The fix is recorded here
+because the figure would otherwise have reached the findings document in
+step 1f as a measurement of Debian.
+
 ## Back brief
 
 Before executing any step, back brief the operator on your understanding of this
