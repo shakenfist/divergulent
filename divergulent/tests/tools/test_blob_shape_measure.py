@@ -146,7 +146,25 @@ class MultiVersionTestCase(testtools.TestCase):
         self.assertEqual(['epoch', 'tilde'], report['single_blob'])
 
     def test_single_version_packages_are_not_counted(self):
-        self.assertEqual(0, measure.build_report(self._report([])[0])['packages_with_multiple_versions'])
+        _, report = self._report([('one', '1.0-1', ['fix.patch']), ('two', '2.0-1', ['debian-changes'])])
+        self.assertEqual(0, report['packages_with_multiple_versions'])
+        self.assertEqual(['two'], report['single_blob'])
+
+    def test_duplicate_rows_do_not_change_the_classification(self):
+        _, report = self._report([
+            ('dup', '1.0-1', ['debian-changes', 'debian-changes']),
+        ])
+        self.assertEqual(['dup'], report['single_blob'])
+        self.assertEqual([], report['contains_blob'])
+
+    def test_unparseable_version_names_the_row(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        _build_fixture_corpus(tempdir.name, {})
+        with open(os.path.join(tempdir.name, 'patches.jsonl'), 'w', encoding='utf-8') as handle:
+            handle.write(json.dumps({'source_package': 'bad', 'version': 'not a version!', 'patch_name': 'x'}) + '\n')
+        exc = self.assertRaises(ValueError, measure.build_report, tempdir.name)
+        self.assertIn('patches.jsonl:1:', str(exc))
 
 
 class MainTestCase(testtools.TestCase):

@@ -16,7 +16,7 @@ result is `tools/blob-shape/results-trixie-corpus.json`; every count below is a
 field of that file, and the whole of it re-derives with
 
 ```bash
-python3 tools/blob-shape/measure.py \
+PYTHONPATH=. python3 tools/blob-shape/measure.py \
     <data-root>/divergulent-reviews/corpus \
     --output tools/blob-shape/results-trixie-corpus.json
 ```
@@ -65,6 +65,8 @@ What follows from that:
   may since have split its series, and a package absent from the list may since
   have collapsed into one. Any phase that needs a current answer for a specific
   package re-reads its series rather than this list.
+* A package is classified from its newest *patched* version, which may not be
+  its newest upload: one whose latest upload dropped its series still appears.
 
 ## The 116 collapsed-blob packages
 

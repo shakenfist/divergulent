@@ -39,7 +39,8 @@ def read_patch_names(corpus_dir: str) -> tuple[dict[str, list[str]], int]:
 
     A package present at more than one version is classified from its highest version *that carries
     patches* in Debian ordering (a package whose newest upload dropped its series is classified from the last patched
-    one); the second value counts those packages. Versions are assumed parseable: they come from the archive.
+    one); the second value counts those packages. Repeated rows for one patch (a resumed crawl re-emits them) count
+    once, so a duplicate cannot move a package between populations.
     """
     path = os.path.join(corpus_dir, 'patches.jsonl')
     versions: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -47,7 +48,10 @@ def read_patch_names(corpus_dir: str) -> tuple[dict[str, list[str]], int]:
         for number, line in enumerate(handle, start=1):
             try:
                 row = json.loads(line)
-                versions[row['source_package']][row['version']].append(row['patch_name'])
+                package, version, patch_name = row['source_package'], row['version'], row['patch_name']
+                debversion.parse(version)
+                if patch_name not in versions[package][version]:
+                    versions[package][version].append(patch_name)
             except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError('%s:%d: unusable row (%s: %s)' % (path, number, type(exc).__name__, exc)) from exc
     selected = {
