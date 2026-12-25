@@ -314,6 +314,39 @@ copy lives in shakenfist/development at
   earns its length.
 <!-- shared-block-end -->
 
+<!-- shared-block: log-context v1 -->
+Log context (shared block; do not edit -- the canonical copy
+lives in shakenfist/development at
+`templates/shared-blocks/log-context.md`):
+
+- A warning or error about a request, connection or object says
+  which one it was, and who asked, using what is in scope at that
+  point. "Token is invalid, denying connection" with no client
+  address is a finding: nobody can act on it.
+- Attach the context once, where the request arrives, and log
+  through that logger from then on, adding to it as more becomes
+  known. Fields repeated at each call are the ones a new call
+  forgets.
+- Use the logger's structured fields rather than message text
+  where it has them, and the names other components already use
+  for the same thing, so that one query follows a request across
+  all of them.
+- Choose fields by name. Never log a whole request or object: it
+  may carry a token, ticket or password.
+- A message with no requester or object behind it, such as one
+  about startup or configuration, needs none of this.
+<!-- shared-block-end -->
+
+**In this project:** there is no logger. `divergulent` is a CLI
+and every diagnostic goes to stderr as a `divergulent: ...`
+line from `cli.py`, so there are no structured fields to bind
+and nothing to attach context to once. What the block asks for
+still binds on the message itself: a message about a bundle,
+a package or an origin names which one, and `cli.py` is the
+pattern -- it quotes the path or the package in each of its
+refusals. Should the project ever gain a logger, the rest of
+the block applies as written.
+
 Report findings as a bullet list. For each finding, state
 the file, line, and whether it's blocking (must fix before
 push) or advisory (can address later).
@@ -378,6 +411,38 @@ are the `divergulent` and `divergulent-classify` subcommands.
 Exercising one for real means running it end to end against
 recorded fixtures with the network boundary mocked -- not
 mocking the classifier and asserting it was called.
+
+<!-- shared-block: test-tooling-separation v1 -->
+Test and tooling separation (shared block; do not edit -- the
+canonical copy lives in shakenfist/development at
+`templates/shared-blocks/test-tooling-separation.md`):
+
+- For each test the change adds or moves, ask what it guards: does
+  an operator or user run it, or does only this repository? Tests of
+  our own scripts, CI workflows, functional suite helpers, lint
+  configuration and documentation checks are of the second kind.
+- In a Python package those live in a `tools/` directory beneath the
+  package's `tests/`, so that a reader can tell which tests cover
+  production code. One among the product tests is a finding.
+- What a test guards decides it, not what it imports. A tooling test
+  may import product code, and the `test-tooling-separation` audit
+  cannot see that it is misplaced, so look for that case.
+- Shipped templates, example configuration and deployment roles are
+  product. So is a test holding product code and its documentation
+  together.
+- No product test imports from the tooling tests. A helper both need
+  sits above the two.
+- This does not apply to a repository whose product is its tooling,
+  or to tests which sit outside a Python package.
+<!-- shared-block-end -->
+
+**In this project:** the product is the `divergulent` and
+`divergulent-classify` commands, so the tooling tests are the
+ones covering `tools/`, the workflows and the documentation
+checks. They belong in `divergulent/tests/tools/`, which does
+not exist yet: `divergulent/tests/test_generated_measure.py`
+covers `tools/generated-marking/` and is the open finding of
+the `test-tooling-separation` consistency criterion.
 
 Report findings as a bullet list grouped by file.
 
@@ -522,6 +587,49 @@ nothing publishes a docs site, so `docs/` is read on GitHub and
 mermaid is rendered by GitHub alone. That is still enough for
 the rule to bind — it is noted so nobody goes looking for the
 site.
+
+<!-- shared-block: reading-guide-discipline v1 -->
+Reading guide discipline (shared block; do not edit -- the
+canonical copy lives in shakenfist/development at
+`templates/shared-blocks/reading-guide-discipline.md`):
+
+- Where the project carries a reading guide,
+  `docs/reading-guide.md` is an order to read its code in and
+  what to look at in each file: the invariants a file keeps,
+  where a mistake would be subtle, and what to read beside it.
+  The top-level `README.md` links it, so somebody who was never
+  told finds it anyway. The `reading-guide` consistency
+  criterion decides which projects need one; this is what review
+  asks of it once it is there.
+- A diff that adds, moves, splits or renames a file the guide
+  names leaves the guide wrong, and a guide describing code that
+  is not there is worse than none. Fixing it belongs in the same
+  branch; leaving it is a finding.
+- The guide names code by symbol rather than by line number, and
+  states the conventions that hold everywhere once, at the
+  front, rather than a file at a time.
+- **If the guide has to explain something that makes no sense,
+  the finding is in the code and not in the guide.** A seam that
+  has to be apologised for, a flow the reader is walked around
+  rather than through, a file whose contents can only be
+  explained by how it came to be: write the explanation down,
+  and then raise the refactor it is asking for. A reading guide
+  is the cheapest structural review a project gets -- nothing
+  else makes somebody state, in order and in prose, what each
+  part of the system is for -- and a design that cannot survive
+  being stated that way has already told you something.
+- That refactor is a finding, not a blocker on the branch under
+  review. Say how large it looks and where it should land --
+  here, or as a plan of its own -- and leave the decision with
+  the operator.
+<!-- shared-block-end -->
+
+**In this project:** there is no `docs/reading-guide.md` yet,
+and the `reading-guide` consistency criterion says this
+project is one that needs one. Until it exists the block's
+first bullet is the only one that bites, and what it asks of a
+branch is nothing. Once it exists, a diff that moves or
+renames a file it names has to fix it here.
 
 <!-- shared-block: plan-phase-references v1 -->
 Plan phase references (shared block; do not edit -- the canonical
