@@ -438,11 +438,12 @@ canonical copy lives in shakenfist/development at
 
 **In this project:** the product is the `divergulent` and
 `divergulent-classify` commands, so the tooling tests are the
-ones covering `tools/`, the workflows and the documentation
-checks. They belong in `divergulent/tests/tools/`, which does
-not exist yet: `divergulent/tests/test_generated_measure.py`
-covers `tools/generated-marking/` and is the open finding of
-the `test-tooling-separation` consistency criterion.
+ones covering `tools/`, the workflows and lint configuration.
+They live in `divergulent/tests/tools/`, currently
+`test_generated_measure.py` covering `tools/generated-marking/`,
+and the `test-tooling-separation` criterion is satisfied.
+`divergulent/tests/test_documented_commands.py` holds product code
+and its documentation together, so it stays with the product tests.
 
 Report findings as a bullet list grouped by file.
 

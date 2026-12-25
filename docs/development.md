@@ -47,7 +47,12 @@ which is the whole point: a file gets long a few dozen lines at a time,
 and no single diff is the one that made it long. So growing one is a
 decision to argue for in the pull request description, not a thing to
 regenerate. `--update` only ever lowers an entry, and `--report` lists
-the oversize comment blocks without reading either baseline.
+the oversize comment blocks without reading either baseline. `--init
+[both|comments|length]` is the adoption mode, writing a baseline from
+the current tree. Generated trees are excluded through the optional,
+root-anchored glob files `tools/source-size-exclude` and
+`tools/comment-block-exclude`; neither exists here today, so do not
+raise a baseline entry to cover generated code.
 
 The comment baseline is the enforcement half of the
 `comment-proportion` rule, and the `trim-comments` skill is the way to
@@ -122,6 +127,18 @@ workflow here does not need to be: the gate is ahead of all of them.
 The exception is the bot automation -- `pr-retest.yml` and
 `pr-re-review.yml` run on `issue_comment`, which no approval gate
 covers, and carry their own fork guards for that reason.
+
+`.github/fork-exposure.json` and `.github/fork-posture.json` are the
+machine-readable form of this section, read by the fleet consistency
+audit. `fork-posture.json` names the posture (`approval`) and points
+here. `fork-exposure.json` has one entry per job in a
+`pull_request`-triggered workflow, keyed `workflow.yml:job`, with an
+`exposure` of `RUNS_PR_CODE` (executes code the branch authored),
+`READS_PR_CODE` (checks it out and parses it as data) or `NO_CHECKOUT`
+(never checks the branch out), and a `reason`. A job added to such a
+workflow needs an entry. `pr-retest.yml` and `pr-re-review.yml` are
+deliberately absent: they run on `issue_comment`, not `pull_request`,
+and are covered by their own fork guards.
 
 ### Automated review
 

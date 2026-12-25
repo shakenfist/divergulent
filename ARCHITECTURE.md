@@ -418,7 +418,8 @@ never leaves the machine.
   Pure, no I/O.
 - `divergulent/tests/` — testtools tests run via stestr/tox; every
   external effect is mocked or driven from a fixture so the suite runs
-  offline.
+  offline. `divergulent/tests/tools/` holds the tests of our own
+  tooling, kept apart from the product tests.
 
 ## Data flow (today)
 

@@ -15,8 +15,16 @@
     "exposure": "RUNS_PR_CODE",
     "reason": "Checks out the merge ref and runs pre-commit run --all-files against the branch's own .pre-commit-config.yaml, so the branch chooses which hooks run; the tox-flake8 and tox-py3 hooks then execute the branch's tox config and test suite."
   },
+  "unit-tests.yml:automated_reviewer": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Calls the reusable shakenfist/actions pr-auto-review.yml@main, which hands the pull request's content to an LLM reviewer and posts the result. The job has no checkout of its own, but holds pull-requests: write and issues: write, so it is the most privileged pull_request-triggered job here."
+  },
   "unit-tests.yml:can-enqueue": {
     "exposure": "NO_CHECKOUT",
     "reason": "Collects the other jobs' results into the one check the merge queue's ruleset requires. It has no checkout step, reads only the needs context, and holds an empty permissions block."
+  },
+  "unit-tests.yml:can-merge": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "The merge_group twin of can-enqueue: it reads only the needs context, has no checkout step, holds an empty permissions block and never runs on a pull_request event."
   }
 }

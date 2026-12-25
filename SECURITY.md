@@ -76,11 +76,15 @@ trust boundaries follow from that, and a defect in either is a
 vulnerability here:
 
 * **A published bundle is untrusted until verified.** `cache pull`
-  checks a bundle's Sigstore signature against the publishing
-  workflow's identity and spot-checks its entries against the live
-  origin, both fail-closed. A way to get unverified bundle data stored
-  or trusted, other than by the documented `--insecure` and
-  `--spot-check 0` opt-outs, is a vulnerability. See [bundle
+  spot-checks a bundle's entries against the live origin, fail-closed,
+  and checks its Sigstore signature against the publishing workflow's
+  identity, fail-closed, when the `verify` extra is installed
+  (`pip install divergulent[verify]`). Without the extra the signature
+  check is reported as skipped and `cache pull` proceeds on the
+  spot-check alone; `--require-signature` makes a skipped or failed
+  signature fatal. A way to get unverified bundle data stored or
+  trusted, other than by those documented behaviours and the
+  `--insecure` and `--spot-check 0` opt-outs, is a vulnerability. See [bundle
   verification](https://github.com/shakenfist/divergulent/blob/develop/docs/usage.md#bundle-verification).
 * **Patch text reaching the model is data, never instruction.**
   `divergulent/classify/injection.py` screens LLM-bound patch text for
