@@ -65,6 +65,30 @@ of `unit-tests.yml`. A job added to that workflow goes in the `needs:`
 of both, or the queue will not wait for it. The automated reviewer
 stays out of them: it is advisory and must not block a merge.
 
+### Fork pull requests
+
+**Every pull request from a fork waits for a maintainer before any of
+it runs.** This repository sets the Actions contributor-approval policy
+to `all_external_contributors`, not just first-time contributors, so
+the gate stands in front of every external run rather than lapsing once
+someone has had one pull request merged. GitHub creates the workflow
+runs and holds them at `action_required`; releasing them is a
+maintainer deciding to execute a contributor's code.
+
+That decision is the whole guard, so it is worth knowing what it buys.
+Every CI job here runs on this fleet's self-hosted runners, which hold
+credentials reaching the rest of the CI mesh, and `unit-tests.yml`
+executes the checkout's own `tox` environments and pre-commit hooks.
+Approving a fork's run therefore runs that fork's code on those
+runners. The policy applies per run, not per contributor, so an
+approval granted for one commit does not carry to the next one pushed.
+
+Individual jobs are not separately fork-guarded, and a job added to a
+workflow here does not need to be: the gate is ahead of all of them.
+The exception is the bot automation -- `pr-retest.yml` and
+`pr-re-review.yml` run on `issue_comment`, which no approval gate
+covers, and carry their own fork guards for that reason.
+
 ### Automated review
 
 Once CI passes on a pull request, `shakenfist-bot` posts an automated

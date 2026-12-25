@@ -1,0 +1,22 @@
+{
+  "codeql-analysis.yml:analyze": {
+    "exposure": "READS_PR_CODE",
+    "reason": "Checks out the merge ref and hands it to github/codeql-action for the python language, which parses the source as data. There is deliberately no autobuild step, so no pyproject hook and no pip resolve authored by the branch executes."
+  },
+  "sample-output.yml:sample": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the merge ref and runs tools/generate-sample-output.sh from it, which installs the branch's package and runs a full divergulent score. Both the script and the code it exercises come from the branch."
+  },
+  "secret-scan.yml:gitleaks": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the full history and runs tools/gitleaks-scan.sh from the branch. gitleaks itself comes from Debian, but the script driving it, its scope and its positive control are the branch's, and the job holds root through sudo apt-get."
+  },
+  "unit-tests.yml:checks": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the merge ref and runs pre-commit run --all-files against the branch's own .pre-commit-config.yaml, so the branch chooses which hooks run; the tox-flake8 and tox-py3 hooks then execute the branch's tox config and test suite."
+  },
+  "unit-tests.yml:can-enqueue": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Collects the other jobs' results into the one check the merge queue's ruleset requires. It has no checkout step, reads only the needs context, and holds an empty permissions block."
+  }
+}
