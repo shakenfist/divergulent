@@ -201,8 +201,13 @@ reproducible:
    `unknown` shape.
 
 8. **The text views stay quiet by default.** JSON always carries `shape`. The
-   text tables mark a row only when the shape is not `no-blob`, so the
-   exception is what catches the eye across 18,854 patched packages. The word
+   text tables mark a row only for the two **positive** findings,
+   `single-blob` and `carries-blob`, so the exception is what catches the eye
+   across 18,854 patched packages. (Amended during 2d: this decision first said
+   "when the shape is not `no-blob`", which would have marked `unknown` too.
+   Since no published bundle carries the field yet, every entry currently reads
+   `unknown`, so that rule marked all 37,591 packages -- noise that teaches a
+   reader to ignore the signal, and a breach of done-criterion 7.) The word
    chosen is *opaque*; nothing in the rendering may imply intent, and
    `malicious` appears nowhere.
 
@@ -244,17 +249,33 @@ criterion froze; the items below say which files are **expected** to change.
    named test, and that test fails when the guard is removed on a copy.
 3. `tox -epy3` passes, with the new test count recorded in the execution notes.
 4. `grep -n "SCHEMA_VERSION" divergulent/bundle.py` shows both constants still
-   `1`, and `git diff develop -- divergulent/bundle.py` is empty.
+   `1`. (Amended during 2d: this also required the whole file to be unchanged,
+   which conflated "the schema did not move" with "the file was not touched".
+   That file's own docstring documented the per-entry keys, so leaving it alone
+   would have left a false statement about the very field this phase adds. The
+   docstring now names `shape` and says an absent key means unknown; no code
+   and neither constant changed.)
 5. A bundle fixture without a `shape` key yields `UNKNOWN` for every entry,
    asserted by a named test.
-6. `divergulent divergence` and `divergulent score` run on this host against
-   the published bundle **with no network access**, and anacron's row is
+6. `divergulent divergence` and `divergulent score` run **with no network
+   access** against a bundle that carries the field, and anacron's row is
    marked opaque in both. Recorded with the command and its output.
+   (Amended during 2d. This first said "against the published bundle", which
+   cannot pass and never could: the published bundle was built before the field
+   existed, so anacron reads `unknown` there and is *correctly* left unmarked
+   until a bundle is rebuilt and republished. The criterion is meant to prove
+   the signal reaches the default ranked view, which a locally written bundle
+   proves without a republish; the republish is an operational step outside
+   this phase.)
 7. A `no-blob` package's text row is byte-identical to its output before this
    phase, so the default view did not get noisier. Checked by diffing the
    output of the two builds for one such package.
-8. `git diff develop` contains no occurrence of `malicious`, and
-   `divergulent/tests/test_review_web.py` is unmodified.
+8. `git diff develop -- '*.py'` contains no occurrence of `malicious`, and
+   `divergulent/tests/test_review_web.py` is unmodified. (Amended during 2d:
+   this first covered the whole diff, which is self-defeating -- the planning
+   prose discusses the confirmed-malicious fixture, so the document stating the
+   rule broke it. Ten occurrences, all in plan files, none in code. What the
+   criterion protects is code and user-visible output.)
 9. `docs/what-is-divergulent.md` and `docs/usage.md` describe the axis;
    `ARCHITECTURE.md` records the new bundle entry key. **These three are
    expected to change.** `AGENTS.md` is expected **not** to change; if a step
@@ -292,6 +313,26 @@ CI links and results, and the date with its timezone.
   than plumbing a count through, since an absent count already means "treat a
   full-looking list as partial", so a package at or above the render cap reads
   `unknown` instead of a negative nobody could have established.
+
+- Step 2d amended decision 8 and done-criterion 6 at source, both corrected
+  above. The common cause is worth stating once: the field is new, so no
+  bundle in existence carries it, and anything written as though a populated
+  bundle were already in hand is wrong until one is rebuilt. Decision 8 would
+  have marked every row; criterion 6 could not have passed at all.
+
+- The marker goes on the last cell of a text row rather than in a column of
+  its own, and that is forced rather than chosen: `_table` pads every column
+  to its widest cell, so a new column or a wider cell anywhere else repads
+  every row and breaks the quiet default. Only the right-stripped last cell
+  can grow alone. Verified by rendering a table with and without a marked row:
+  the header and every unmarked row are byte-identical.
+
+- 2d also carried the shape into the two `--classify` views, which the step
+  table did not ask for. Kept: those JSON views would otherwise have been the
+  only ones missing it. They pass the rendered length as the count, which is
+  sound because the apt path extracts the full series rather than a capped API
+  response (`divergulent/sources/apt_patches.py:393`), so truncation cannot
+  arise there.
 
 ## Back brief
 

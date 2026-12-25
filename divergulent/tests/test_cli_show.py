@@ -111,3 +111,44 @@ class ShowCommandTestCase(testtools.TestCase):
         self.assertEqual(2, len(data['patches']))
         self.assertEqual('https://bugs.debian.org/123', data['patches'][0]['bugs'][0]['url'])
         self.assertEqual(1, data['divergence']['debian_only'])
+
+    def _set_patches(self, *names, state=DivergenceState.PATCHED):
+        self.package = PackagePatches(
+            'bash', '5.2-1', '3.0 (quilt)', state,
+            [PatchDetail(name, PatchClass.UNKNOWN, None, None, []) for name in names])
+
+    def _shape_and_patch_line(self):
+        _rc, output = self._run(['show', 'bash', '--json'])
+        shape = json.loads(output)['divergence']['shape']
+        _rc, text = self._run(['show', 'bash'])
+        return shape, [line for line in text.splitlines() if line.startswith('  patches:')][0]
+
+    def test_single_blob_reported_and_marked(self):
+        self._set_patches('debian-changes')
+        self.assertEqual(
+            ('single-blob', '  patches: 1 total (0 Debian-only, 0 forwarded, 1 unknown), opaque'),
+            self._shape_and_patch_line())
+
+    def test_carried_blob_reported_and_marked(self):
+        self._set_patches('fix.patch', 'debian-changes')
+        self.assertEqual(
+            ('carries-blob', '  patches: 2 total (0 Debian-only, 0 forwarded, 2 unknown), opaque'),
+            self._shape_and_patch_line())
+
+    def test_no_blob_patch_line_unchanged(self):
+        self._set_patches('fix.patch')
+        self.assertEqual(
+            ('no-blob', '  patches: 1 total (0 Debian-only, 0 forwarded, 1 unknown)'),
+            self._shape_and_patch_line())
+
+    def test_series_at_render_cap_is_unknown_and_unmarked(self):
+        self._set_patches(*['p%d.patch' % i for i in range(60)])
+        self.assertEqual(
+            ('unknown', '  patches: 60 total (0 Debian-only, 0 forwarded, 60 unknown)'),
+            self._shape_and_patch_line())
+
+    def test_unresolved_package_is_unknown(self):
+        self._set_patches(state=DivergenceState.UNKNOWN)
+        self.assertEqual(
+            ('unknown', '  patches: could not assess patches'),
+            self._shape_and_patch_line())
