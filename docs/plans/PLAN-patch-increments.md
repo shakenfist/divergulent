@@ -158,10 +158,15 @@ commit itself, by its outside author, or by the mismatch between author and
 committer. The anacron history says that would not work. Committing an outside
 contributor's patch under the maintainer's own GPG signature is this
 maintainer's *normal* workflow — across all 55 refs of the salsa repository he
-did it three times, for `cgoesc2@wgu.edu` (2025-04-20), the backdoor
-(2025-12-15), and `Capitain_Jack@yahoo.com` (2026-11-26), all signed with the
-same keyring-verified key. The backdoor commit is indistinguishable in *form*
-from legitimate practice.
+did it three times: for an outside contributor's patch (2025-04-20), for the
+backdoor (2025-12-15), and for a second outside contributor's patch
+(2026-11-26), all signed with the same keyring-verified key. The backdoor
+commit is indistinguishable in *form* from legitimate practice.
+
+The two legitimate contributors are deliberately not named here. They have no
+connection to the backdoor, and naming them in an incident document invites
+precisely the inference the surrounding paragraph exists to refute. The
+addresses are in the private capture, where the attribution work needs them.
 
 (That verification is the parallel attribution work's, recorded in the capture's
 `analysis/persona-attribution.md`: the key is bound to the maintainer via
