@@ -249,6 +249,13 @@ Over the trixie corpus the scan produced **651 flags**: 649
 shape is the point — a signal rare enough that every flag can
 actually be looked at.
 
+**Known miss.** The scan is tuned for precision, and recall is not
+measured. The anacron 2.3-46 fixture (a confirmed root backdoor) returns
+zero flags: the change adds no exec primitive, only assigning
+`jr->command` and reusing anacron's own legitimate mail-`exec` path, so
+widening the table would not have caught it.
+`divergulent/tests/test_anacron_fixture.py` is the standing regression.
+
 ## The deterministic axes
 
 Beyond the category, four cheap deterministic axes plus a

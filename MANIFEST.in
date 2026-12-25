@@ -5,3 +5,8 @@
 # names the directory rather than today's files, so the next plan and its
 # audit notes are excluded too.
 prune docs/plans
+
+# The fixtures include a known backdoor body (anacron 2.3-46). It is inert public
+# text, but a published release artifact should not carry it. Tests run from the
+# checkout, so pruning costs the suite nothing.
+prune divergulent/tests/fixtures/patches
