@@ -9,8 +9,9 @@ tox -eflake8   # style checks on the current change
 
 Everything the project gates on is a pre-commit hook — actionlint over
 the workflows, shellcheck over `tools/`, skillsaw over the agent
-context files, and the two `tox` environments above — so the local
-run is the same gate CI applies:
+context files, the source size ratchet described below, and the two
+`tox` environments above — so the local run is the same gate CI
+applies:
 
 ```bash
 pre-commit install       # once, per clone
@@ -21,6 +22,39 @@ CI runs `pre-commit run --all-files` on pull requests and merge queue
 entries (`.github/workflows/unit-tests.yml`), which is what makes the
 hooks enforced rather than advisory: a commit made with `--no-verify`,
 or from a clone that never ran `pre-commit install`, is still checked.
+
+### Source size
+
+`tools/source-size-ratchet.py` is the fleet's source size ratchet,
+copied byte for byte from `templates/source-size-ratchet/` in
+[shakenfist/development](https://github.com/shakenfist/development).
+Change it there and re-sync; a locally edited copy fails the
+consistency audit. It runs as a pre-commit hook, so
+`pre-commit run --all-files` in CI is what makes it gate a merge.
+
+It measures two things against baselines in `tools/`, and a file fails
+only when it grows past its own entry:
+
+| Baseline | What it holds |
+|----------|---------------|
+| `tools/source-size-baseline` | Every source file over 1,500 lines, with its length |
+| `tools/comment-block-baseline` | Every file with a comment block over 15 lines, with the total of its oversize blocks and its longest |
+
+A listed file may stay exactly that size for ever. It may not grow, and
+nothing new may cross a threshold, unless the same pull request edits
+the baseline by hand — a one-line diff a reviewer cannot scroll past,
+which is the whole point: a file gets long a few dozen lines at a time,
+and no single diff is the one that made it long. So growing one is a
+decision to argue for in the pull request description, not a thing to
+regenerate. `--update` only ever lowers an entry, and `--report` lists
+the oversize comment blocks without reading either baseline.
+
+The comment baseline is the enforcement half of the
+`comment-proportion` rule, and the `trim-comments` skill is the way to
+come back under it. Note that the comment detector matches a marker at
+the start of a line and parses nothing else, so a `#` line inside a
+heredoc counts as a comment; a false positive is already in the
+baseline and surfaces only if someone lengthens the block.
 
 ### Dependency updates
 

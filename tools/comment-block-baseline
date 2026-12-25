@@ -1,0 +1,26 @@
+# Source files with a comment block over 15 lines, one
+# "<total> <longest> <path>" per line, sorted by path: the total length of
+# the file's oversize blocks and the length of its longest. Written by
+# tools/source-size-ratchet.py, which fails when such a file is missing from
+# this list or either of its numbers is above its entry here.
+#
+# Shrinking needs no edit by hand: `tools/source-size-ratchet.py --update`
+# lowers numbers and drops files with no oversize block left, and never
+# raises one. Raising a number or adding a file is a deliberate hand edit:
+# make it in the pull request that grows the block, and say in the pull
+# request description why it should stay that long.
+# Comments here are not preserved when the tool rewrites this file.
+
+19 19 .github/workflows/build-classification.yml
+47 31 .github/workflows/pr-re-review.yml
+18 18 .github/workflows/pr-retest.yml
+25 25 .github/workflows/release.yml
+28 28 .github/workflows/unit-tests.yml
+24 24 .gitleaks.toml
+16 16 .pre-commit-config.yaml
+24 24 divergulent/classify/injection.py
+37 21 divergulent/classify/record.py
+59 30 divergulent/classify/rules.py
+19 19 divergulent/classify/triage.py
+23 23 divergulent/classify/verdict.py
+27 27 tools/gitleaks-scan.sh
