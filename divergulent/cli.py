@@ -238,7 +238,7 @@ def _build_parser():
         '--json', action='store_true', help='Emit the report as JSON.')
     scorecmd.add_argument(
         '--all', action='store_true', dest='show_all',
-        help='Include packages with no detected drift (score 0).')
+        help='Include packages that did not rank (score 0: clean or unassessed).')
     scorecmd.add_argument(
         '--limit', type=int, default=None,
         help='Process at most this many source packages (this command queries both axes per package).')

@@ -9,8 +9,9 @@ tox -eflake8   # style checks on the current change
 
 Everything the project gates on is a pre-commit hook — actionlint over
 the workflows, shellcheck over `tools/`, skillsaw over the agent
-context files, and the two `tox` environments above — so the local
-run is the same gate CI applies:
+context files, the source size ratchet described below, the release-lib
+shell tests over the publish path, and the two `tox` environments above — so the local run is the same gate CI
+applies:
 
 ```bash
 pre-commit install       # once, per clone
@@ -21,6 +22,46 @@ CI runs `pre-commit run --all-files` on pull requests and merge queue
 entries (`.github/workflows/unit-tests.yml`), which is what makes the
 hooks enforced rather than advisory: a commit made with `--no-verify`,
 or from a clone that never ran `pre-commit install`, is still checked.
+
+### Source size
+
+`tools/source-size-ratchet.py` is the fleet's source size ratchet,
+copied byte for byte from `templates/source-size-ratchet/` in
+[shakenfist/development](https://github.com/shakenfist/development).
+Change it there and re-sync; a locally edited copy fails the
+consistency audit. It runs as a pre-commit hook, so
+`pre-commit run --all-files` in CI is what makes it gate a merge.
+
+It measures two things against baselines in `tools/`, and a file fails
+only when it grows past its own entry:
+
+| Baseline | What it holds |
+|----------|---------------|
+| `tools/source-size-baseline` | Every source file over 1,500 lines, with its length |
+| `tools/comment-block-baseline` | Every file with a comment block over 15 lines, with the total of its oversize blocks and its longest |
+
+A listed file may stay exactly that size for ever. It may not grow, and
+nothing new may cross a threshold, unless the same pull request edits
+the baseline by hand — a one-line diff a reviewer cannot scroll past,
+which is the whole point: a file gets long a few dozen lines at a time,
+and no single diff is the one that made it long. So growing one is a
+decision to argue for in the pull request description, not a thing to
+regenerate. `--update` only ever lowers an entry, and `--report` lists
+the oversize comment blocks without reading either baseline. `--init
+[both|comments|length]` is the adoption mode, writing a baseline from
+the current tree. Generated trees are excluded through the optional,
+root-anchored glob files `tools/source-size-exclude` and
+`tools/comment-block-exclude`; neither exists here today, so do not
+raise a baseline entry to cover generated code.
+
+The comment baseline is the enforcement half of the
+`comment-proportion` rule, and the `trim-comments` skill is the way to
+come back under it. Note that the comment detector matches a marker at
+the start of a line and parses nothing else, so a `#` line inside a
+heredoc counts as a comment; a false positive is already in the
+baseline and surfaces only if someone lengthens the block. For the same
+reason docstrings, `/* */` blocks and doc comments are not measured at
+all: the rule still applies to them, by review rather than by the hook.
 
 ### Dependency updates
 
@@ -64,6 +105,42 @@ The two checks are the `can-enqueue` and `can-merge` jobs at the bottom
 of `unit-tests.yml`. A job added to that workflow goes in the `needs:`
 of both, or the queue will not wait for it. The automated reviewer
 stays out of them: it is advisory and must not block a merge.
+
+### Fork pull requests
+
+**Every pull request from a fork waits for a maintainer before any of
+it runs.** This repository sets the Actions contributor-approval policy
+to `all_external_contributors`, not just first-time contributors, so
+the gate stands in front of every external run rather than lapsing once
+someone has had one pull request merged. GitHub creates the workflow
+runs and holds them at `action_required`; releasing them is a
+maintainer deciding to execute a contributor's code.
+
+That decision is the whole guard, so it is worth knowing what it buys.
+Every CI job here runs on this fleet's self-hosted runners, which hold
+credentials reaching the rest of the CI mesh, and `unit-tests.yml`
+executes the checkout's own `tox` environments and pre-commit hooks.
+Approving a fork's run therefore runs that fork's code on those
+runners. The policy applies per run, not per contributor, so an
+approval granted for one commit does not carry to the next one pushed.
+
+Individual jobs are not separately fork-guarded, and a job added to a
+workflow here does not need to be: the gate is ahead of all of them.
+The exception is the bot automation -- `pr-retest.yml` and
+`pr-re-review.yml` run on `issue_comment`, which no approval gate
+covers, and carry their own fork guards for that reason.
+
+`.github/fork-exposure.json` and `.github/fork-posture.json` are the
+machine-readable form of this section, read by the fleet consistency
+audit. `fork-posture.json` names the posture (`approval`) and points
+here. `fork-exposure.json` has one entry per job in a
+`pull_request`-triggered workflow, keyed `workflow.yml:job`, with an
+`exposure` of `RUNS_PR_CODE` (executes code the branch authored),
+`READS_PR_CODE` (checks it out and parses it as data) or `NO_CHECKOUT`
+(never checks the branch out), and a `reason`. A job added to such a
+workflow needs an entry. `pr-retest.yml` and `pr-re-review.yml` are
+deliberately absent: they run on `issue_comment`, not `pull_request`,
+and are covered by their own fork guards.
 
 ### Automated review
 
@@ -124,9 +201,46 @@ retries the GitHub API calls and then confirms each published asset is
 reachable at its public download URL, at the size of the file just
 uploaded, before reporting success — `gh release upload --clobber`
 deletes the old asset before writing the new one, so an unretried
-failure mid-call can leave a rolling release with neither. Software
-releases are tag-driven (`v*`) and publish to PyPI via Sigstore-signed
-tags and PyPI trusted publishing — see
+failure mid-call can leave a rolling release with neither.
+
+Three things about that schedule are decisions rather than defaults.
+**The publish target is a fixed `cache` tag marked prerelease, never
+`/releases/latest`**: that URL resolves to the newest *software*
+release, and a daily cache upload pointed at it would shadow the
+tag-driven PyPI release. A prerelease on a fixed tag gives the client a
+rolling URL without ever becoming the project's "latest". **The daily
+run is incremental and the weekly one passes `--refresh`**, because an
+only-ever-incremental builder would republish a once-bad cached value
+indefinitely, while an always-clean one would pay the full crawl every
+day: measured on the trixie archive, a cold build is about 95 minutes
+and a cache-restored incremental build about 66 seconds. **The crawl
+runs at the default 8 workers with no added per-request interval**, and
+the schedule is what makes that polite — the 95-minute crawl at 8
+concurrent connections to sources.debian.org is paid weekly, not daily.
+Multiplying concurrent crawls, as a multi-release build matrix would,
+is where that balance needs revisiting.
+
+The signing jobs share a self-hosted runner label with workflows that a
+`pull_request` can reach, and that was examined and accepted rather than
+overlooked: a pull request job could only reach a signing job by
+persisting state into it, and it cannot, because these runners are
+ephemeral and a fork pull request gets no CI at all until a maintainer
+approves it. Both halves are properties of the runner estate rather than
+of this repository, so neither is visible in the tree — which is why the
+reasoning is written here. A change to either, a long-lived runner or a
+relaxed approval policy, puts the signing path back in question.
+
+**Do not read politeness off a run's duration.** Scheduled
+`build-cache.yml` runs report wall-clock durations from four minutes to
+over seven hours, and almost none of it is crawling. A run of the
+04:17 cron was created by GitHub at 08:54 (its own scheduled-dispatch
+delay), picked up by the self-hosted runner at 11:52, and its build step
+took 66 seconds. The cron time, the run's `created_at` and the moment
+the build ran are three different things; the build *step* time is the
+only one that says anything about the crawl.
+
+Software releases are tag-driven (`v*`) and publish to PyPI via
+Sigstore-signed tags and PyPI trusted publishing — see
 [RELEASE-SETUP.md](https://github.com/shakenfist/divergulent/blob/develop/RELEASE-SETUP.md)
 for the one-time configuration.
 

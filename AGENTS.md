@@ -5,6 +5,9 @@
 - Run the unit tests: `tox -epy3` (stestr + testtools).
 - Run lint: `tox -eflake8` (flake8, max line length 120; checks the
   current change).
+- Tests of `tools/`, the workflows and lint configuration go in
+  `divergulent/tests/tools/`; fixtures both suites need go in
+  `divergulent/tests/`, above both (`diff_fixtures.py`).
 - Tests must pass **offline** — no calls to live external services.
   Mock external effects or use recorded fixtures
   (`divergulent/tests/fixtures/`). The `dpkg-query` call in
@@ -55,8 +58,8 @@ Whole-machine **staleness** uses the per-package `project-by` resolver
 downloaded ~600 MB to answer ~570 lookups and made a cold run *slower*
 (~22 min vs ~9.5 min) — the measurements are under "Staleness" in
 `docs/usage.md`. The real cold-run win is the published precomputed
-cache (`docs/plans/PLAN-published-cache.md`), with concurrency covering
-the live fallback.
+cache (`docs/usage.md`, "Using a precomputed cache bundle"), with
+concurrency covering the live fallback.
 
 The **cache builder** (`divergulent.builder` + `cli.build_bundle`,
 exposed as `divergulent cache build`, run centrally in CI — see
@@ -252,7 +255,8 @@ persists `DIVERGULENT_CACHE_DIR` via `actions/cache`.
 
 `divergulent/classify/injection.py` is the shipped deterministic
 prompt-injection tripwire over LLM-bound patch text (see
-`docs/plans/PLAN-prompt-injection-screening.md` and its findings).
+`docs/deterministic-rules.md`, which holds the measurements and why a
+learned classifier was refused).
 `scan_injection` returns evidence-bearing `llm-injection-suspect` flags
 from a tuned family set (instruction phrases, chat-template markers, the
 Unicode tag block, long zero-width runs, bidi controls; the noisy base64

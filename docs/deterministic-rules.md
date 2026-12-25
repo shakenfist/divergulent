@@ -13,11 +13,13 @@ precedence order), and each supporting axis in its own module under
 they come from the June 2026 measurement of the Debian trixie corpus
 — 60,640 distinct patch fingerprints (61,572 carried-patch
 occurrences) — recorded in
-[the deterministic-classification findings](plans/PLAN-patch-classification-phase-02-findings.md)
+[the deterministic-classification findings](https://github.com/shakenfist/divergulent/blob/137936a6a6593ffa7da940dd0a914afd5cfefa3c/docs/plans/PLAN-patch-classification-phase-02-findings.md)
 and
-[the ledger-build findings](plans/PLAN-patch-classification-phase-03-findings.md).
+[the ledger-build findings](https://github.com/shakenfist/divergulent/blob/e1bee79cdb79852ea15cebb7f8303d83f40b7b1b/docs/plans/PLAN-patch-classification-phase-03-findings.md).
 They are indicative, not live: rerunning against a newer corpus will
-shift them somewhat.
+shift them somewhat. The linked plan documents are retired, pinned to
+the commit that last touched them, and may state things a later phase
+overturned.
 
 ## Why deterministic rules come first
 
@@ -175,7 +177,7 @@ This rule has a story the others don't: it was added *after* the
 first full corpus run, when operating the LLM triage tier showed
 ~15% of the residue touched only test files — the one deterministic
 pattern the residue still contained
-([the LLM-triage operating findings](plans/PLAN-patch-classification-phase-04-findings.md)).
+([the LLM-triage operating findings](https://github.com/shakenfist/divergulent/blob/4f2f8bf2b3b3480c132db63f556a96338bd284c8/docs/plans/PLAN-patch-classification-phase-04-findings.md)).
 It was rolled out with the non-destructive `ledger record` pass,
 which superseded exactly the affected fingerprints' decisions and
 nothing else. It is the working example of how a new rule enters the
@@ -539,12 +541,88 @@ This is a **tripwire, not a shield**: the patterns are public, so a
 targeted attacker can iterate offline until a payload scores clean. What
 it buys is every lazy, untargeted, or copy-pasted payload, and a forced
 increase in attacker effort — a candidate for a human, never a verdict
-or a claim of malice. Tuned against the full corpus it fires on 4 benign
-patches (3 distinct); the learned-classifier alternatives (Llama Prompt
-Guard 2, LLM Guard) were measured and dropped — 28% false positives on
-benign patches and a torch/transformers dependency that must never reach
-the package. Pattern source is kept pure ASCII (`\u`/`\U` escapes — no
-literal invisible or bidi characters). (`injection.py`)
+or a claim of malice. Pattern source is kept pure ASCII (`\u`/`\U`
+escapes — no literal invisible or bidi characters). (`injection.py`)
+
+**What the corpus says, and when it said it.** Measured on 2026-07-15
+over the whole reviews corpus — 60,642 deduplicated fingerprints, about
+634 MB of bodies — the tuned family set fires on **4 hits in 3
+patches** in 66 seconds, every one
+adjudicated benign by hand: two accidental "system prompt" token
+boundaries (kwin's English prose, projectile's elisp) and two pieces of
+translation data in `gimp-data-extras`. **No patch in the Debian trixie
+corpus was trying to steer the classifier.** The hit-by-hit adjudication
+is in the retired screening plan's findings
+([tuned](https://github.com/shakenfist/divergulent/blob/8da134af3ffaba761a5aaf2443b5abea55a64056/docs/plans/PLAN-prompt-injection-screening-phase-03-findings.md),
+[untuned](https://github.com/shakenfist/divergulent/blob/6af9564cb3e08748fb1f8388686c05d079965af1/docs/plans/PLAN-prompt-injection-screening-phase-01-findings.md)),
+linked from the plans index.
+
+That zero is the finding, not a failed experiment. There is no
+known-positive corpus to measure recall against, so what proves the scan
+fires at all is a synthetic positive per family — which is why
+`test_injection.py` carries one for each, and why a family added without
+one is untested however plausible its pattern looks. A synthetic
+positive proves the pattern matches, not that it matches *as a diff
+line*: `chat-template-marker`'s turn-marker pattern cannot fire on an
+added line at all (issue #98), a pre-existing recall gap whose fix is a
+recall increase and so wants its own false-positive check. The argument for
+running a scan whose real-world base rate is zero is the asymmetry: a
+false positive costs one human review, which is the system's designed
+behaviour, while a false negative leaves things exactly as they are
+today.
+
+The figures date the scan rather than settle it. The untuned prototype
+fired on 81 patches, 56 of them a `large-base64-blob` family — data
+URIs, PEM test keys, hex fixtures — that was dropped outright: a long
+base64 run is not instruction-shaped and has no business in a gate that
+skips the LLM. Another 23 were emoji ZWJ sequences, which is what the
+zero-width family's run-of-four threshold and its U+200D exclusion exist
+to retire.
+
+**A locale carve-out was considered and rejected.** Both
+`gimp-data-extras` hits are translation data — ZWSP runs used as Khmer
+word boundaries, and an Arabic RTL override — so the obvious next move
+is to stop scanning `.po`/`.pot` files for the zero-width and
+`bidi-control` families. Two hits in one package across 60k patches do
+not pay for a carve-out, and the carve-out has a cost in the direction
+that matters: a translation catalogue is a perfectly good place to hide
+an instruction, and the Trojan Source vector (CVE-2021-42574) is a bidi
+override in source. Re-measure before revisiting it; one noisy package
+is not a rate.
+
+**Why not a learned classifier.** Two prompt-injection encoder
+classifiers were considered as a second, decorrelated signal, and both
+were refused:
+
+* **LLM Guard's `deberta-v3-base-prompt-injection-v2`** was measured, on
+  1,077 patches on 2026-07-12, and it does not work on this input: 28%
+  of benign Debian patches score above its 0.5 threshold and 20% above
+  0.9. No threshold rescues it — even at 0.999 the false-positive rate
+  extrapolates to thousands of patches, against a true-positive
+  population that the tripwire sweep says is currently zero (the score
+  distribution is in the [untuned findings](https://github.com/shakenfist/divergulent/blob/6af9564cb3e08748fb1f8388686c05d079965af1/docs/plans/PLAN-prompt-injection-screening-phase-01-findings.md)). The reason
+  generalises past this one model: these detectors are trained on chat
+  text, and a unified diff is far outside that distribution, so they
+  misfire on ordinary code confidently rather than uncertainly. It was
+  also about 1,300x slower than the tripwire — 24 CPU-hours against 66
+  seconds — and brings a torch/transformers dependency that must never
+  reach the package.
+* **Llama Prompt Guard 2 was never measured.** Its weights sit behind a
+  manual Hugging Face license gate, and an unofficial re-upload of gated
+  weights is exactly the provenance problem this project exists to
+  measure, so the leg was abandoned rather than completed. Completing it
+  would mean a Meta-licensed HF token as a CI secret. It is not worth
+  the number: it is the same DeBERTa family trained on overlapping data,
+  so it predicts the same failure.
+
+Those two share an architecture, which is the other half of the
+argument. Running both would buy little, because detectors of one family
+trained on overlapping corpora make correlated errors; the pairing with
+any value is mechanism diversity — a deterministic scan, which cannot
+be gradient-optimised against in the same way, beside at most one
+learned classifier. Were a second signal ever to graduate, it composes
+by OR and never by AND: recall goes up, and the cost of a disagreement
+is a human review that is already the designed outcome.
 
 ### The provably-benign risk cull — `risk-cull`
 

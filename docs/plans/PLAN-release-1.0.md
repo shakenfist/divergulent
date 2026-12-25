@@ -21,7 +21,7 @@ hand-holding** — fast, private, trustworthy, and documented.
 
 The default experience must be: install, `cache pull`, and runs are fast
 and private. Tracked in
-[PLAN-published-cache-phase-05-publish.md](PLAN-published-cache-phase-05-publish.md).
+[PLAN-published-cache-phase-05-publish.md](https://github.com/shakenfist/divergulent/blob/878cfffd03362455d4ca39c5175afad7c87d7cd8/docs/plans/PLAN-published-cache-phase-05-publish.md).
 Blocking, because phases 1–4 are inert until something is published at the
 default URL.
 
@@ -37,7 +37,7 @@ bundle.
 plan file, plus the publish-path fixes that followed it — `01ee0ef4`
 (#17), `0e55a386` (#18), `1323f00a` (#19) and `a87c22d8` (#21) — and
 `5288f4a2` (#88), which ticked the boxes above. The code itself belongs to
-[PLAN-published-cache.md](PLAN-published-cache.md)'s phase 5, which that
+[PLAN-published-cache.md](https://github.com/shakenfist/divergulent/blob/6ba704ef591b68d0c1a665034f6e97711bdc3beb/docs/plans/PLAN-published-cache.md)'s phase 5, which that
 plan carries as `Complete`; this workstream tracked it rather than
 landing it. They are in workstream 9's audit range all the same, and
 deliberately so: this plan records them, and the published-cache plan
@@ -97,7 +97,7 @@ This graduates to its own `PLAN-cache-matrix.md` when picked up.
       `build-cache.yml@refs/heads/develop`, which
       `EXPECTED_SIGNER_IDENTITIES` already accepts — so the phase-4 "the
       expected identity is a guess" risk is closed. See
-      [PLAN-published-cache-phase-05-publish.md](PLAN-published-cache-phase-05-publish.md).
+      [PLAN-published-cache-phase-05-publish.md](https://github.com/shakenfist/divergulent/blob/878cfffd03362455d4ca39c5175afad7c87d7cd8/docs/plans/PLAN-published-cache-phase-05-publish.md).
 - [ ] **Decide the default trust level.** Today, with no `verify` extra, a
       bundle that passes the spot-check is stored even unsigned. Confirm
       spot-check-as-the-floor is the intended 1.0 default, or nudge harder
@@ -135,7 +135,7 @@ beside the publish-path fixes it shipped with, so it is in the audit
 range either way. `4c655626` (#34) is the other `verify.py` change in
 this window — it added `CLASSIFICATION_SIGNER_IDENTITY`, a signer
 identity, which is squarely this workstream's subject. It is recorded
-under [PLAN-patch-classification.md](PLAN-patch-classification.md) and
+under [PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md) and
 so is *not* in this plan's range, and its `verify.py` hunk sat outside
 that plan's phase 7 path filter, so nothing audits it today. It joins
 the stated gap in workstream 9 rather than being silently assumed
@@ -240,7 +240,7 @@ trail.
       drops an entry it cannot display (bash: `count` 29, 27 rendered).
       The `total` in the published bundle is now correct for the heavy
       tail. **Residual, deferred to
-      [PLAN-patch-classification.md](PLAN-patch-classification.md):** the
+      [PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md):** the
       *names* list (and therefore the per-patch `details()` bodies) is
       still capped at 60, so classification — which needs the complete set
       of patch names and bodies — must still read the full deb-src
@@ -254,7 +254,7 @@ likely alongside the matrix since both touch `build-cache.yml`.
 (#20) for the patch-count fix, the one item complete here — it rode in
 with the patch-classification plan because that plan is what the
 60-patch cap was blocking. Recording it here is not duplication:
-[PLAN-patch-classification.md](PLAN-patch-classification.md)'s phase 7
+[PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md)'s phase 7
 audit was written as `d7c030e4..develop`, and two-dot notation excludes
 the named commit, so that audit never read this merge's own diff — the
 `_patch_count` change in `divergulent/sources/debian_patches.py`.
@@ -284,12 +284,12 @@ explaining its absence.
       the named commit, silently dropping #16's own diff, which is the
       merge that landed the scheduled publish and the whole subject of
       workstream 1; and the span would sweep in all of
-      [PLAN-patch-classification.md](PLAN-patch-classification.md).
+      [PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md).
       That plan's phase 7 push audit read `d7c030e4..develop`
       **restricted to the classification path set** —
       `divergulent/classify/`, `divergulent/tests/`, three docs pages,
       two workflows and `tools/`, fixed by decision 7 of
-      [its closeout](PLAN-patch-classification-phase-07-closeout.md).
+      [its closeout](https://github.com/shakenfist/divergulent/blob/a058d687feb1abf10e6d5967688df86dd341865c/docs/plans/PLAN-patch-classification-phase-07-closeout.md).
       Do not re-audit the classification paths of those merges; they
       are recorded there. What those merges changed *outside* that
       path set no audit has read — notably `4c655626` (#34), which
@@ -342,7 +342,7 @@ the publish scripts do not cover the ~90 lines of `divergulent/cli.py`
 or the 218-line shell test harness that rode in with #107; and too
 wide, because any list broad enough to catch these five also selects
 `4c655626` (#34) and `f5d0a7a8` (#43), which
-[PLAN-patch-classification.md](PLAN-patch-classification.md) already
+[PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md) already
 records and whose phase 7 push audit read their classification paths.
 
 **What this range does not cover, and why that is not this plan's to
@@ -364,7 +364,7 @@ Whoever closes workstream 7 or 8 should fold `e28d90a1` (#104),
 
 **Merged:** nothing landed yet, and a closeout section cannot name the
 merge that lands it — so this is filled in afterwards, as
-[PLAN-patch-classification.md](PLAN-patch-classification.md)'s phase 7
+[PLAN-patch-classification.md](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md)'s phase 7
 was.
 
 ## Administration

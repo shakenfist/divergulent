@@ -1,19 +1,20 @@
 # Prompt-injection screening prototypes
 
-Evaluation prototypes for
-[PLAN-prompt-injection-screening.md](../../docs/plans/PLAN-prompt-injection-screening.md).
-These are measurement tools, not shipped classifier code; results are
-recorded in the plan's findings documents.
+Measurement tools, not shipped classifier code: these are what decided
+which prompt-injection screening technique divergulent should carry. The
+results, and the reasoning they settled, are in
+[the deterministic rules](../../docs/deterministic-rules.md#prompt-injection-tripwire--injection-scan).
 
 > **The tripwire graduated.** The deterministic tripwire now
 > ships as `divergulent/classify/injection.py` — a tuned `scan_injection`
 > whose hits become `llm-injection-suspect` ledger observations that skip
-> the LLM and route a patch to a human (see the observation
-> [plan](../../docs/plans/PLAN-prompt-injection-screening-phase-03-observation.md)
-> and its [findings](../../docs/plans/PLAN-prompt-injection-screening-phase-03-findings.md)).
-> `tripwire.py` here remains the standalone measurement harness (it can
-> also be run over a corpus without a ledger); `model_scorer.py` is the
-> learned-classifier scorer that was measured and dropped.
+> the LLM and route a patch to a human. `tripwire.py` here remains the
+> standalone measurement harness (it can also be run over a corpus
+> without a ledger), and keeps the **untuned** family set it measured,
+> base64 family included, so its numbers stay comparable with what was
+> published; the shipped module is the source of truth for what actually
+> runs. `model_scorer.py` is the learned-classifier scorer that was
+> measured and dropped.
 
 ## tripwire.py — the deterministic regex/Unicode tripwire
 
