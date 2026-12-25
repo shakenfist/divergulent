@@ -12,19 +12,21 @@ packages → source packages), `divergulent staleness` (behind pure
 upstream, via Repology), `divergulent divergence` (carried distro-only
 patches, via sources.debian.org), `divergulent score` (both axes
 combined into a ranked, whole-machine drift report), and `divergulent
-show` (per-package patch detail with Debian bug references). The plan
-lives in [plans/PLAN-initial.md](plans/PLAN-initial.md); see
-[plans/index.md](plans/index.md) for the plan index, including
-planned next steps (Debian BTS cross-referencing, and a patch-hygiene
-assessment).
+show` (per-package patch detail with Debian bug references). Both of
+the next steps that work planned have since shipped: Debian BTS
+cross-referencing and the patch-hygiene assessment are described in
+[patch-classification.md](patch-classification.md). See
+[plans/index.md](plans/index.md) for the plan index. The one piece of
+the patch-hygiene assessment still unbuilt is reading Debian's own Lintian patch-hygiene
+tags, tracked as issue
+[#172](https://github.com/shakenfist/divergulent/issues/172).
 
 ## The published precomputed cache
 
-A **published precomputed cache** works today
-([plans/PLAN-published-cache.md](plans/PLAN-published-cache.md), complete):
-the slow half of a cold run (staleness + divergence) is a function of the
-Debian release, not of your machine, so it is computed once centrally and
-downloaded as a small signed bundle. Install divergulent, run `cache pull`
+A **published precomputed cache** works today: the slow half of a cold
+run (staleness + divergence) is a function of the Debian release, not of
+your machine, so it is computed once centrally and downloaded as a small
+signed bundle. Install divergulent, run `cache pull`
 with no arguments, and runs are fast from then on — re-run it weekly, or
 before a run you care about: divergence from a stored bundle is always
 used (a fixed version's patches never change), but staleness only while
@@ -77,4 +79,4 @@ recurring operator loop, its cadence and its costs are in
 deterministic rule — what it matches, its precedence, and its measured
 corpus hit rate — is in
 [deterministic-rules.md](deterministic-rules.md); and the plan history is in
-[plans/PLAN-patch-classification.md](plans/PLAN-patch-classification.md).
+[the retired patch-classification plan](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md).

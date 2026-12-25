@@ -201,9 +201,46 @@ retries the GitHub API calls and then confirms each published asset is
 reachable at its public download URL, at the size of the file just
 uploaded, before reporting success — `gh release upload --clobber`
 deletes the old asset before writing the new one, so an unretried
-failure mid-call can leave a rolling release with neither. Software
-releases are tag-driven (`v*`) and publish to PyPI via Sigstore-signed
-tags and PyPI trusted publishing — see
+failure mid-call can leave a rolling release with neither.
+
+Three things about that schedule are decisions rather than defaults.
+**The publish target is a fixed `cache` tag marked prerelease, never
+`/releases/latest`**: that URL resolves to the newest *software*
+release, and a daily cache upload pointed at it would shadow the
+tag-driven PyPI release. A prerelease on a fixed tag gives the client a
+rolling URL without ever becoming the project's "latest". **The daily
+run is incremental and the weekly one passes `--refresh`**, because an
+only-ever-incremental builder would republish a once-bad cached value
+indefinitely, while an always-clean one would pay the full crawl every
+day: measured on the trixie archive, a cold build is about 95 minutes
+and a cache-restored incremental build about 66 seconds. **The crawl
+runs at the default 8 workers with no added per-request interval**, and
+the schedule is what makes that polite — the 95-minute crawl at 8
+concurrent connections to sources.debian.org is paid weekly, not daily.
+Multiplying concurrent crawls, as a multi-release build matrix would,
+is where that balance needs revisiting.
+
+The signing jobs share a self-hosted runner label with workflows that a
+`pull_request` can reach, and that was examined and accepted rather than
+overlooked: a pull request job could only reach a signing job by
+persisting state into it, and it cannot, because these runners are
+ephemeral and a fork pull request gets no CI at all until a maintainer
+approves it. Both halves are properties of the runner estate rather than
+of this repository, so neither is visible in the tree — which is why the
+reasoning is written here. A change to either, a long-lived runner or a
+relaxed approval policy, puts the signing path back in question.
+
+**Do not read politeness off a run's duration.** Scheduled
+`build-cache.yml` runs report wall-clock durations from four minutes to
+over seven hours, and almost none of it is crawling. A run of the
+04:17 cron was created by GitHub at 08:54 (its own scheduled-dispatch
+delay), picked up by the self-hosted runner at 11:52, and its build step
+took 66 seconds. The cron time, the run's `created_at` and the moment
+the build ran are three different things; the build *step* time is the
+only one that says anything about the crawl.
+
+Software releases are tag-driven (`v*`) and publish to PyPI via
+Sigstore-signed tags and PyPI trusted publishing — see
 [RELEASE-SETUP.md](https://github.com/shakenfist/divergulent/blob/develop/RELEASE-SETUP.md)
 for the one-time configuration.
 

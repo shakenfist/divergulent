@@ -90,7 +90,7 @@ Combine both axes into one ranked, whole-machine answer:
 
 ```bash
 divergulent score                 # ranked drift report + whole-machine summary
-divergulent score --all           # include packages with no detected drift
+divergulent score --all           # include unranked packages, with their states
 divergulent score --limit 50      # cap how many source packages are queried
 divergulent score --json          # machine-readable
 ```
@@ -101,7 +101,12 @@ the other commands populate, and supports `--limit` and `--workers`.
 Repology stays at ≤1 request/second whatever the worker count, and the
 sources.debian.org fetches overlap under that wait, so a cold `score` is
 bounded by the Repology half. The score only
-*ranks*; both axes are always shown. Note that being behind pure
+*ranks*; both axes are always shown. A score of zero does not mean
+clean: it means clean *or* unassessed, since a package Repology cannot
+resolve and one with no carried patches both score nothing. That is why
+the summary ends with a coverage line counting what could not be
+assessed on each axis, and why `--all` shows the zero-scored packages
+with their states rather than hiding them as uninteresting. Note that being behind pure
 upstream is expected on a stable Debian release and is weighted lightly
 — carried patches are the stronger signal. (Use `show` for the per-patch
 Debian-only/forwarded classification of any package.)
@@ -121,9 +126,9 @@ of querying the network, falling back to live lookups only for what the
 bundle does not cover:
 
 ```bash
-divergulent score --bundle cache-debian13.json.gz       # both axes from the bundle
-divergulent staleness --bundle cache-debian13.json.gz
-divergulent divergence --bundle cache-debian13.json.gz
+divergulent score --bundle cache-trixie.json.gz       # both axes from the bundle
+divergulent staleness --bundle cache-trixie.json.gz
+divergulent divergence --bundle cache-trixie.json.gz
 ```
 
 The bundle is read locally (your package list never leaves the machine)
@@ -154,6 +159,33 @@ fixed version's patches never change); **staleness** is used only while
 the bundle is fresh (within a week) — past that, staleness is queried
 live so newly-behind packages are not missed, while divergence still
 comes from the bundle.
+
+**What you are downloading.** For Debian 13 the bundle is about 0.73 MB
+gzipped (755,908 bytes when last measured, 2026-09-03), holding roughly
+41,000 staleness entries and 37,600 divergence entries. `cache pull`
+prints both counts, and they are **not** meant to agree: staleness is
+swept from Repology's `debian_unstable` repository, which is a superset
+of the release, while divergence has exactly one entry per source
+package enumerated from the release's own `deb-src` indices. A staleness
+count well above the divergence count is correct rather than
+duplication.
+
+That size is why there is one bundle rather than a set of shards. Under
+a megabyte, downloading the whole thing and matching locally costs less
+than the machinery to fetch only the parts you need — and it is what
+makes the privacy property free, since a client that downloads
+everything reveals nothing about what it has installed. Sharding becomes
+worth discussing if the archive ever pushes the bundle past a few
+megabytes.
+
+**A bundle count can exceed what `show` lists, legitimately.** If you
+compare the two you may find, for example, a bundle saying `bash` has 20
+patches (bash 5.2.37-2, in the bundle built 2026-09-03) while `divergulent show bash` lists 19. Both are right: the
+patches API renders at most 60 entries and sometimes drops one it cannot
+display, so the count comes from the API's own `count` field — the real
+`debian/patches/series` length — while `show` can only describe the
+entries the API actually rendered. This is not drift, and it does not
+need investigating.
 
 ### Surviving a failed refresh
 

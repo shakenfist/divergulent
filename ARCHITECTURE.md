@@ -54,13 +54,28 @@ never leaves the machine.
   when DEP-3 metadata is absent it falls back to Debian-authored
   heuristics (the old `# DP:` convention and deb-*/debian-* filenames).
   `bug_references()` extracts the `Bug`/`Bug-<vendor>` references a
-  patch declares.
+  patch declares. The UNKNOWN class is a deliberate departure from
+  DEP-3: a patch carrying a description but no forwarding, origin or
+  bug signal would be *not forwarded* under the specification's
+  implicit default, and divergulent declines to read that as
+  distro-only divergence. Asserting divergence from the absence of a
+  header is how a tool starts crying wolf, so the absence is reported
+  as what it is.
 - `divergulent/sources/base.py` — the `Source` protocol that
   data-source adapters implement.
 - `divergulent/sources/repology.py` — the Repology adapter (staleness
   axis). Picks the newest stable upstream version and compares it
   against the installed *upstream* version; yields CURRENT / BEHIND /
-  UNKNOWN (unresolved is UNKNOWN, never BEHIND). `RepologySource`
+  UNKNOWN (unresolved is UNKNOWN, never BEHIND). Both halves of that
+  comparison are load-bearing. Repology reports an upstream-only
+  version while the installed version carries an epoch and a Debian
+  revision, so comparing the two whole would call packages behind that
+  are not: only `parse(...).upstream_version` may be compared. And the
+  bar is preferably the entry whose status is `newest`, and a `devel` or
+  `rolling` entry is never preferred over it, because a pre-release
+  upstream would otherwise report every distribution on earth as stale.
+  When no `newest` entry exists it falls back to the maximum parseable
+  version among the non-ignored entries, which can be a pre-release. `RepologySource`
   resolves one package at a time via the `project-by` resolver, caching
   each result for ~24h; the whole-machine commands and `show` both use
   it. A whole-archive sweep was tried in its place and reverted as a
@@ -103,10 +118,24 @@ never leaves the machine.
     `apt_patches`' uncapped fetch) into a resumable, content-addressed
     corpus of raw patch bodies, capturing each package's
     `debian/changelog` last-upload date and one-line `debian/control`
-    description synopsis for review-time display.
+    description synopsis for review-time display. It reads **quilt
+    series only**: a source in the `1.0` format carries one combined
+    `.diff.gz` rather than named patches, and nothing here decomposes
+    it, so such a package contributes no fingerprints and is reported
+    as skipped rather than dropped silently. The first crawl skipped
+    none of 18,822 packages, so the boundary costs nothing today.
   - `fingerprint.py` — the pure, versioned `normalise()`/`fingerprint()`
     (canonical v1 = `strip_path`, `keep_context`); the identity every
-    later stage keys on.
+    later stage keys on. `keep_context` is deliberate: two patches with
+    identical `+`/`-` lines in different surrounding code are different
+    changes, and `drop_context` merged about 1,200 such pairs. The
+    distinct count barely moves across the four variants (under 2.5%),
+    so the measurement does not rest on the choice. Note that v1 drops
+    mode lines as decoration, so a permission-only patch normalises to
+    an empty body and every one of them shares the fingerprint of the
+    empty string — which clusters "changes nothing but file modes"
+    correctly, but means that fingerprint is a class rather than a
+    patch.
   - `measure.py` — deduplicates into a sqlite fingerprint index (a
     `patch` table plus a `package` table carrying the changelog date,
     `.dsc` binary names and control synopsis). Measured ≈61.5k carried
@@ -369,11 +398,15 @@ never leaves the machine.
   computed centrally so a client downloads it once instead of querying
   Repology and sources.debian.org per package. `schema`/`cache_schema`
   version the envelope and entry-value shapes; `built_on` is provenance
-  only (the data is architecture-independent). `loads(bytes)` parses a
-  fresh download before it is stored, and `stored_path(cache_dir,
-  release)` is the on-disk location (`cache-<release>.json.gz`) the
-  builder, `cache pull`, and the consumer agree on. See
-  `docs/plans/PLAN-published-cache.md`.
+  only. The data is architecture-independent because divergence lives in
+  the arch-independent source package and divergulent reduces installed
+  binaries to their source version before querying — a binNMU like
+  `1.2-3+b1` still has source version `1.2-3` — so **the release, not
+  the architecture, is the correctness partition** and one bundle serves
+  every architecture of its release. `loads(bytes)` parses a fresh
+  download before it is stored, and `stored_path(cache_dir, release)` is
+  the on-disk location (`cache-<release>.json.gz`) the builder, `cache
+  pull`, and the consumer agree on.
 - `divergulent/sources/bundle_backed.py` — the client-side **consumers**
   of a bundle: `BundleDivergenceSource` (returns a published divergence
   summary only when the installed version matches the bundle's, else a

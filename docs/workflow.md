@@ -194,6 +194,17 @@ supersedable. When triage notices clusters of identical verified
 verdicts it surfaces them as *candidate* deterministic rules — for
 human approval, never auto-applied.
 
+**What the verify pass is not independent of.** It is independent of the
+author's claim and of the draft's reasoning, which is what it was built
+for, and that is the whole of what it buys. It is **not** independent
+with respect to prompt injection: the drafter and the verifier read the
+same untrusted bytes and are the same model, so a payload that evades
+the tripwire — whose patterns are public — steers both passes together
+and can reach a settled verdict. The tripwire in front of the tier is
+what makes that hard, not the verification behind it, and nothing here
+claims otherwise. A patch is therefore kept from settling by the human
+gate on `security` rather than by the verifier agreeing twice.
+
 One category is never settled by this tier at all: a draft of
 **`security` always goes to a human**, however cleanly the verifier
 agreed with it. The LLM may propose that a patch is a security fix; only

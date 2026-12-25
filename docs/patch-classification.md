@@ -5,9 +5,10 @@ pipeline runs **curation-side only** — centrally in the builder, never on
 a client — and every stage is append-only, so a decision can be
 superseded but never rewritten.
 
-The design record is
-[`PLAN-patch-classification.md`](plans/PLAN-patch-classification.md) and
-its findings documents; this page describes what runs today.
+The design record is the retired
+[`PLAN-patch-classification.md`](https://github.com/shakenfist/divergulent/blob/9f81851f0715292f4a33b15277340310d9c54391/docs/plans/PLAN-patch-classification.md)
+and its findings documents, linked below where their numbers are
+quoted; this page describes what runs today.
 
 ## Corpus crawl
 
@@ -20,10 +21,15 @@ also records each package's `debian/changelog` last-upload date and its one-line
 `debian/control` description synopsis from the same `.debian.tar.*`, surfaced as
 package age and a description line in review); `fingerprint.py`/`measure.py`
 deduplicate and count (the index gains a `package` table carrying both). The first crawl measured
-≈61.5k carried patches → 60,640 distinct (dedup 1.02x): carried patches are
+≈61.5k carried patches → 60,640 distinct (dedup 1.02x), with 99.2% of
+distinct patches appearing in exactly one package: carried patches are
 overwhelmingly bespoke, so classification leverage must come from category
-rules, not deduplication. See
-`docs/plans/PLAN-patch-classification-phase-01-findings.md`.
+rules, not deduplication. That falsified the premise the phase was built to
+test — that most of the 60k would collapse into shared boilerplate. The
+boilerplate is real and cleanly identifiable (quilt `.pc` ignore lines,
+permission-only changes, the `node-d3-*` build-patch family, `python3`
+shebang sweeps) but it is under 1% of distinct patches, so it is a rounding
+error rather than a shortcut.
 
 ## Deterministic classification
 
@@ -40,8 +46,8 @@ deterministically settles a further ~15%, since test churn cannot change the
 shipped artifact. The run surfaced (and the same change then fixed) a
 backtick false-positive source by making the dangerous-construct scan
 language-aware (shell-only backtick), and showed 58% of patches carry no usable
-claim. See
-`docs/plans/PLAN-patch-classification-phase-02-findings.md`.
+claim. See [the deterministic-classification
+findings](https://github.com/shakenfist/divergulent/blob/137936a6a6593ffa7da940dd0a914afd5cfefa3c/docs/plans/PLAN-patch-classification-phase-02-findings.md).
 
 ## The decision ledger
 
@@ -61,7 +67,7 @@ stale heuristic decision when its winning rule changed (how the `test-only` rule
 is rolled out: it reclassified ~6.4k fingerprints to `test` while preserving all
 llm/human decisions). The ledger reproduced the deterministic
 distribution exactly with a 42,907-fingerprint derived queue. See
-`docs/plans/PLAN-patch-classification-phase-03-findings.md`.
+[the ledger-build findings](https://github.com/shakenfist/divergulent/blob/e1bee79cdb79852ea15cebb7f8303d83f40b7b1b/docs/plans/PLAN-patch-classification-phase-03-findings.md).
 
 ## LLM and human triage
 
@@ -100,8 +106,9 @@ tokens/call). Together they shrink each request from ~66k to **~640 tokens**
 on the subscription path, ~100× less input. `anthropic_call` sends the rubric as
 a 1h-cached `cache_control` block. The driver sums each call's usage into a **Cost
 & cache** report section (tokens, cache-hit ratio, reported + at-rates cost per
-run and per patch). See
-`docs/plans/PLAN-patch-classification-phase-04-triage-backend.md`. The ledger schema is now **v2**, adding a
+run and per patch). See [the triage-backend
+plan](https://github.com/shakenfist/divergulent/blob/2a6040f66feadb07dc4dd00170d0b39349737829/docs/plans/PLAN-patch-classification-phase-04-triage-backend.md).
+The ledger schema is now **v2**, adding a
 `verified` flag on `decision`, reserved `signature`/`signed_by` columns for
 signed human ManualDecisions (4e), and a `review_queue` worklist table. The
 precedence is now `human > verified-llm > heuristic > unverified-llm`
@@ -153,9 +160,10 @@ renames). It enters priority as a **secondary key WITHIN the security tier** —
 **never crosses a risk boundary** — surfacing "security-impacting AND widely-run"
 first; it is opt-in on a pinned snapshot and recorded only when a bucket changes
 (no churn on count drift). See
-`docs/plans/PLAN-patch-classification-phase-04-risk-gate.md`,
-`docs/plans/PLAN-patch-classification-phase-04-reviewability-axis.md` and
-`docs/plans/PLAN-patch-classification-phase-04-reach-axis.md`. `cross_reference.py`
+the [security-risk gate](https://github.com/shakenfist/divergulent/blob/91f4a95469b8f6b5a26715b5a049bab5dbac0b29/docs/plans/PLAN-patch-classification-phase-04-risk-gate.md),
+[reviewability axis](https://github.com/shakenfist/divergulent/blob/e09706093fee4c8b1cfedfa9dfe50861ccf3e5be/docs/plans/PLAN-patch-classification-phase-04-reviewability-axis.md)
+and [reach axis](https://github.com/shakenfist/divergulent/blob/374e1f40411f0118991be5a71f00739ddd64f9c2/docs/plans/PLAN-patch-classification-phase-04-reach-axis.md) plans.
+`cross_reference.py`
 adds the **external** tier (`purity='external'`): it verifies the CVE/bug
 references a patch *claims* against Debian's own bulk-pinned records — the Security
 Tracker (`security_tracker.py` → `corpus/security_tracker.sqlite`) and the BTS
@@ -170,7 +178,9 @@ a review badge), never a category or malice verdict, and defers to any
 high-confidence pure-content verdict. Opt-in on the snapshots
 (`divergulent-classify security-tracker` / `bts`); ~10% of real-corpus patches carry
 a reference (1.44% a CVE) — a scalpel. See
-`docs/plans/PLAN-patch-classification-phase-06-cross-reference.md` and its findings.
+[the cross-reference
+plan](https://github.com/shakenfist/divergulent/blob/91f4a95469b8f6b5a26715b5a049bab5dbac0b29/docs/plans/PLAN-patch-classification-phase-06-cross-reference.md) and
+[its findings](https://github.com/shakenfist/divergulent/blob/2cae554ac6273bc1fc8c0c6bb5eebda83e45fdbc/docs/plans/PLAN-patch-classification-phase-06-findings.md).
 `python -m divergulent.classify.review` (in `review.py`) is the local, interactive,
 Sigstore-signed human tier. It has three subcommands: `review <ledger>
 <corpus_dir>` drains the queue (showing a files-changed summary — per-file
@@ -186,7 +196,8 @@ verdicts (including superseded ones) so a reviewer can reconsider a past call.
 The LLM backends (default `claude -p`, optional Anthropic API) and the signing
 are curation-side and injected, so the whole suite is offline; the actual
 triage/review pass is the operator's budgeted step. See
-`docs/plans/PLAN-patch-classification-phase-04-llm-triage.md`.
+[the LLM-triage
+plan](https://github.com/shakenfist/divergulent/blob/e0cbdff8f14e12abad25493765cb31426bc3d351/docs/plans/PLAN-patch-classification-phase-04-llm-triage.md).
 
 
 ## The curation CLI
@@ -274,7 +285,7 @@ key; hashing ≠ classifying) to render the per-package breakdown + per-patch "w
 The classify import chain the client now pulls in is stdlib-only, so the minimal
 install stays minimal. The bundle *grows* as review settles the residue —
 re-publishing just enriches it. See
-`docs/plans/PLAN-patch-classification-phase-05-bundle.md`.
+[the bundle plan](https://github.com/shakenfist/divergulent/blob/4b9e4e4813cc94ba808073b110d2d51783febb07/docs/plans/PLAN-patch-classification-phase-05-bundle.md).
 
 ## The review web app
 
@@ -316,5 +327,6 @@ Relaxing the check is not the answer — tolerating an unexpected port is what t
 rebinding defence exists to prevent. Handlers
 test offline through Flask's test client (injected fake `fetch`/`signer`, temp
 ledger; no socket). See
-`docs/plans/PLAN-patch-classification-phase-04-review-web.md`.
+[the review web-app
+plan](https://github.com/shakenfist/divergulent/blob/e0cbdff8f14e12abad25493765cb31426bc3d351/docs/plans/PLAN-patch-classification-phase-04-review-web.md).
 
