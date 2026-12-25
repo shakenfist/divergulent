@@ -9,8 +9,8 @@ tox -eflake8   # style checks on the current change
 
 Everything the project gates on is a pre-commit hook — actionlint over
 the workflows, shellcheck over `tools/`, skillsaw over the agent
-context files, the source size ratchet described below, and the two
-`tox` environments above — so the local run is the same gate CI
+context files, the source size ratchet described below, the release-lib
+shell tests over the publish path, and the two `tox` environments above — so the local run is the same gate CI
 applies:
 
 ```bash
@@ -59,7 +59,9 @@ The comment baseline is the enforcement half of the
 come back under it. Note that the comment detector matches a marker at
 the start of a line and parses nothing else, so a `#` line inside a
 heredoc counts as a comment; a false positive is already in the
-baseline and surfaces only if someone lengthens the block.
+baseline and surfaces only if someone lengthens the block. For the same
+reason docstrings, `/* */` blocks and doc comments are not measured at
+all: the rule still applies to them, by review rather than by the hook.
 
 ### Dependency updates
 

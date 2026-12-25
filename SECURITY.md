@@ -76,8 +76,10 @@ trust boundaries follow from that, and a defect in either is a
 vulnerability here:
 
 * **A published bundle is untrusted until verified.** `cache pull`
-  spot-checks a bundle's entries against the live origin, fail-closed,
-  and checks its Sigstore signature against the publishing workflow's
+  spot-checks a bundle's entries against the live origin, failing closed
+  when two definite answers disagree (an UNKNOWN bundle entry or an
+  unresolvable live lookup is inconclusive, not a refusal), and
+  checks its Sigstore signature against the publishing workflow's
   identity, fail-closed, when the `verify` extra is installed
   (`pip install divergulent[verify]`). Without the extra the signature
   check is reported as skipped and `cache pull` proceeds on the
