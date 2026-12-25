@@ -39,7 +39,10 @@ Output: the counts to stdout and, with `--output`, the full report as sorted,
 deterministic JSON: `corpus_build_date`, `patched_packages`,
 `packages_with_multiple_versions`, `packages_examined` and each population as a sorted package list with its count.
 
-`patched_packages` is the number of packages carrying at least one patch (the
+`patches.jsonl` holds only the packages the crawl found carrying a patch
+series, so `patched_packages` is the patched population, not the archive's
+source-package count, and any percentage derived from it is a share of patched
+packages. It is the number of packages carrying at least one patch (the
 corpus also holds packages that were skipped or failed to fetch, which have no
 rows in `patches.jsonl`); `packages_examined` is how
 many were classified, which differs only under `--limit`. They are separate

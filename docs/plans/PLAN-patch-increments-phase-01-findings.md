@@ -17,7 +17,7 @@ field of that file, and the whole of it re-derives with
 
 ```bash
 python3 tools/blob-shape/measure.py \
-    /srv/kasm_profiles/mikal/vscode/src/shakenfist/divergulent-reviews/corpus \
+    <data-root>/divergulent-reviews/corpus \
     --output tools/blob-shape/results-trixie-corpus.json
 ```
 
@@ -187,8 +187,10 @@ provenance file:
 **The two zero rows are a measured miss on code that is backdoored beyond
 dispute**, and they are in the suite so the gap stays measurable. They are not a
 clean bill of health and they are not the scanners working. Nor is the pattern
-table at fault: the change adds no exec primitive — grepping its added lines for
-`execl|execve|system|popen|fork|setuid` returns nothing — because it assigns
+table at fault: the change adds no exec primitive — grepping its added lines for call
+shapes, `xfork|execl\(|execve\(|popen\(|setuid\(|system\(`, returns nothing
+(a bare `fork` or `system` matches added man-page and README prose, which is
+not code; the one `execl()` in `launch_mailer` is a context line) — because it assigns
 `jr->command` and reuses anacron's own pre-existing, legitimate mail-`exec`
 path. There is no new dangerous construct for the table to match, and widening
 the table would not have helped. The `large` band says how much reading the

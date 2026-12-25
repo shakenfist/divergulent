@@ -3,7 +3,7 @@
     "commit": "bf95562ff2b6a5e6b1be857ba50e15d80deef66b",
     "commit_note": "the commit that added this file to the capture; the capture repository continues to gain commits, and the file is unchanged by them",
     "path": "incidents/2026-12-anacron-backdoor/snapshot/unpacked/2.3-46/debian/patches/debian-changes",
-    "repository": "/home/mikal/src/private/divergulent-incidents"
+    "repository": "divergulent-incidents (private repository)"
   },
   "confirmed_by": [
     "Google Security disclosure to security@debian.org, 2026-12-23",

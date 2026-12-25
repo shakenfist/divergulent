@@ -59,7 +59,7 @@ def _patch_text():
 
 
 def _provenance():
-    with open(PROVENANCE, 'r') as handle:
+    with open(PROVENANCE, 'r', encoding='utf-8') as handle:
         return json.load(handle)
 
 
