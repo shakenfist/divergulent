@@ -241,7 +241,8 @@ cost table.
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 1a | medium | sonnet | none | Write `tools/risk-framing/sample.py`: stratified seeded sampler over `corpus/fingerprints.sqlite` joined to the live `corpus/ledger.sqlite` (open read-only, `mode=ro&immutable=1`). Strata = reviewability band × provenance confirmation, per decision 7; emit per-stratum inclusion probabilities per decision 6, and the pinning block per decision 9. Copy the seeded-sample idiom from `tools/injection-screening/model_scorer.py:77-94`; take the join shape, NOT the ordering, from `triage_driver.build_work_list` (`triage_driver.py:292-338`) — `_priority_key` is risk-first and must not be used. Read provenance via the live `kind='provenance'` / `observed_by='security-tracker-cve'` rows (`cross_reference.py:51-53`) and bands via `reviewability.reviewability_by_fingerprint` (`reviewability.py:80`). The gate's level must not be read at all: a `grep -n risk` over the finished file should find nothing but prose. Output JSON only; no ledger writes, no network. Follow `tools/blob-shape/measure.py` for CLI shape and `tools/blob-shape/README.md:33-37` for invocation. Commit subject: "Add the risk-framing sampling frame." |
+| 1a | medium | sonnet | none | Write `tools/risk-framing/sample.py`: stratified seeded sampler over `corpus/fingerprints.sqlite` joined to the live `corpus/ledger.sqlite` (open read-only, `mode=ro` — **not**
+`immutable=1`; see the execution notes). Strata = reviewability band × provenance confirmation, per decision 7; emit per-stratum inclusion probabilities per decision 6, and the pinning block per decision 9. Copy the seeded-sample idiom from `tools/injection-screening/model_scorer.py:77-94`; take the join shape, NOT the ordering, from `triage_driver.build_work_list` (`triage_driver.py:292-338`) — `_priority_key` is risk-first and must not be used. Read provenance via the live `kind='provenance'` / `observed_by='security-tracker-cve'` rows (`cross_reference.py:51-53`) and bands via `reviewability.reviewability_by_fingerprint` (`reviewability.py:80`). The gate's level must not be read at all: a `grep -n risk` over the finished file should find nothing but prose. Output JSON only; no ledger writes, no network. Follow `tools/blob-shape/measure.py` for CLI shape and `tools/blob-shape/README.md:33-37` for invocation. Commit subject: "Add the risk-framing sampling frame." |
 | 1b | medium | sonnet | none | Add `divergulent/tests/tools/test_risk_framing_sample.py`, loading the script by path exactly as `divergulent/tests/tools/test_blob_shape_measure.py:13-25` does (`tools/` is not importable). Cover: the same seed reproduces the same sample; inclusion probabilities sum correctly within each stratum; a fingerprint with no provenance row lands in the unconfirmed stratum; the pinning block records ledger mtime, per-kind row counts and both snapshot dates; and — the load-bearing one — that nothing in the sample's selection varies when the gate's level is changed in a fixture ledger. Offline, with a temporary sqlite fixture; no corpus access. Commit subject: "Test the sampling frame's reproducibility." |
 | 1c | high | opus | none | Write `tools/risk-framing/adjudicate.py`: a blind, resumable adjudication CLI. It prints ONLY the diff body the gate would see — apply the generated-content residue projection and the 40,000-char cap by calling the same helpers `risk.py` calls (`generated_mod` projection, `triage._cap_diff`-equivalent, `RISK_MAX_DIFF_CHARS` at `risk.py:82`), so a label is made against identical input — then asks the two axes of decision 2 plus a confidence and a free-text reason. It must not print, read or import the gate's level, the triage draft, the provenance detail or the package name; blinding is the point, and decision 4 records that the web UI leaks all four. Resumable: re-running continues an interrupted session and never re-asks a decided item unless `--readjudicate` names it. Writes `labels.json` keyed by fingerprint with the adjudicator's identity, timestamp and per-item seconds elapsed (step 1e needs the timings). Commit subject: "Add the blind adjudication tool." |
 | 1d | medium | sonnet | none | Add `divergulent/tests/tools/test_risk_framing_adjudicate.py`, same path-loading pattern. Cover: a resumed session re-asks nothing; `--readjudicate` re-asks exactly the named fingerprint; the projection and cap applied match what `risk.score` would apply to the same body (assert against the risk module's own helpers, not a reimplementation); and that the rendered output for a fingerprint carrying a risk level, a triage draft and a `cve-confirmed` provenance row contains none of those three strings. Commit subject: "Test adjudication blinding and resume." |
@@ -269,7 +270,8 @@ cannot start until 1a and 1c have landed.
 - `tools/risk-framing/sample.py` and `adjudicate.py` exist, run from a worktree
   checkout against `../divergulent-reviews/corpus`, and write JSON; neither opens
   the ledger for writing (`grep -n "mode=ro" tools/risk-framing/*.py` shows the
-  read-only URI on every connect).
+  read-only URI on every connect, and `grep -n immutable tools/risk-framing/*.py`
+  finds nothing).
 - `grep -ni "risk" tools/risk-framing/sample.py` finds no read of
   `kind='security-risk'`, `risk_level_by_fingerprint`, `risk_rank_by_fingerprint`
   or `_priority_key`.
@@ -301,8 +303,23 @@ This phase spends **no LLM budget**. Its cost is Michael's reading time, and ste
 1e is the only step that cannot be delegated. The master plan's rule that a
 spending phase names its ceiling before it runs first bites in phase 2.
 
-The repository is not in release mode (`release-mode active --here` reports no
-record), so no freeze applies.
+The repository is not in release mode (`release-mode check-plan` exits 0 with no
+disposition), so no freeze applies.
+
+### Back brief, 2026-12-26 (AEDT)
+
+- **Run scope.** Steps 1a–1d this run, sequentially — they share one worktree and
+  each runs `tox`, so they cannot be parallelised. The run stops before the
+  pilot; 1e is Michael's and 1f is gated behind it.
+- **Ledger access corrected.** Step 1a originally said to open the live ledger
+  `mode=ro&immutable=1`, copied from the planning survey. That is wrong here:
+  `immutable=1` asserts the file cannot change and makes SQLite skip locking
+  altogether, and this database is being written by another session — it gained
+  177 rows during planning. The brief and the definition of done now require
+  plain `mode=ro` and forbid `immutable`. Tests stay on synthetic fixtures;
+  only a smoke run touches the real database.
+- **Pull request.** This session has permission to push and open the pull
+  request for this phase when the run finishes.
 
 ## Back brief
 
