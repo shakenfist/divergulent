@@ -237,6 +237,22 @@ cost table.
    indices, the normalisation version from `fingerprints.sqlite`'s `meta` table,
    and the seed. The live database moved by 177 rows *while this plan was being
    written*; a frame that cannot say which database it drew from is not a frame.
+10. **The adjudication screen is a local web page, and the axes are data.**
+   Added after step 1d, on Michael's judgement that the terminal tool's
+   interface was poor enough to cost label quality — the measurement this phase
+   exists to produce is his reading, so the reading conditions are a measurement
+   variable, not a convenience. It is a second tool under `tools/risk-framing/`,
+   not a mode of `review_web.py`: that app's verdict form only exists for queue
+   items, its submit path writes a signed human decision that outranks every LLM
+   tier, and its review page states the risk level, provenance, reach,
+   injection flag, package, LLM draft and claimed category. What survives
+   removing all of that is not the review page. The *renderer* is reused —
+   `diff_lines`, `file_rows`, `generated_entries`, `diff_segments` and the
+   stylesheet in `_HEAD` are pure and module-level — so the diff reads the same
+   as in review, over exactly the bytes `gate_diff` already produces. The axes
+   and their choices are declared as data rather than hardcoded as two flags, so
+   a second consumer can adopt the tool with a different axis set; the triage
+   verifier's accuracy work is the known one.
 
 ## Step plan
 
@@ -248,11 +264,14 @@ cost table.
 | 1c | high | opus | none | Write `tools/risk-framing/adjudicate.py`: a blind, resumable adjudication CLI. It prints ONLY the diff body the gate would see — apply the same pipeline `risk.score_risk` applies, in the same order, by calling the same helpers: `triage.diff_body`, then `generated.project_residue_first` when the fingerprint carries a live `generated-content` mark, then `triage.cap_diff` at `RISK_MAX_DIFF_CHARS` (`risk.py:82`) clamped down to `injection.MAX_SCAN_CHARS` exactly as `score_risk` clamps it — project, then cap, which `risk.py` says is the whole point — so a label is made against identical input — then asks the two axes of decision 2 plus a confidence and a free-text reason. It must not print, read or import the gate's level, the triage draft, the provenance detail or the package name; blinding is the point, and decision 4 records that the web UI leaks all four. Resumable: re-running continues an interrupted session and never re-asks a decided item unless `--readjudicate` names it. Writes `labels.json` keyed by fingerprint with the adjudicator's identity, timestamp and per-item seconds elapsed (step 1e needs the timings). Commit subject: "Add the blind adjudication tool." |
 | 1d | medium | sonnet | none | Add `divergulent/tests/tools/test_risk_framing_adjudicate.py`, same path-loading pattern. Cover: a resumed session re-asks nothing; `--readjudicate` re-asks exactly the named fingerprint; the text rendered for an item is byte-identical to the diff `risk.score_risk` would send for the same body and marks — assert it by calling `score_risk` with a fake `call` that captures its `user` argument, not by reimplementing the pipeline in the test; and that the rendered output for a fingerprint carrying a risk level, a triage draft and a `cve-confirmed` provenance row contains none of those three strings. Commit subject: "Test adjudication blinding and resume." |
 | 1e | — | — | operator | **Operator step, not a sub-agent.** Michael adjudicates the 40-item pilot, including a 10% blind re-adjudication for self-consistency. Produces the measured median seconds-per-diff, the spread, and the self-disagreement count. Nothing here can be delegated: the whole artefact's value is that a human read the diffs. |
+| 1g | high | opus | none | Write `tools/risk-framing/adjudicate_web.py` and `divergulent/tests/tools/test_risk_framing_adjudicate_web.py`: a localhost blind adjudication UI over the same frame and label files `adjudicate.py` uses, per decision 10. Import the render helpers and `_HEAD` from `divergulent.classify.review_web` and the loopback/CSRF guards (`require_loopback`, `guard_request`); render `gate_diff(...)` output, never `build_review_context` — it fetches upstream files the gate never saw. Declare the axes as data and generate the form and its keystrokes from that declaration; `adjudicate.py` must read and write the same label files, and a pilot begun in one finishes in the other. No ledger write of any kind. Cover: the rendered page contains none of the risk level, provenance, package, patch name, draft category or claim; a resumed session offers only what is owed; the label file is byte-compatible with the CLI's; a mutating request without a same-origin header and the CSRF token is refused. Commit subject: "Add the blind web adjudication UI." |
 | 1f | high | opus | none | Size the full set from 1e's measured rate against a stated adjudication budget, run the sampler at that N, and write `tools/risk-framing/README.md` plus `docs/plans/PLAN-risk-prompt-framing-phase-01-findings.md`: the frame, the strata and their weights, the pinning block, the pilot's timing and self-consistency numbers, the chosen N with the confidence interval it buys for recall at `≥elevated`, and — in its own section — that the `high` cut is unmeasurable on this corpus and why (decision 3). Record the decision-5 cross-check: of the adjudicated fingerprints, how many carry one of the 424 signed human decisions, and where the two disagree. Commit subject: "Publish the label set's frame and findings." The README is deliberately absent until this step: the directory ships with module docstrings carrying both invocations, and the README should describe the set that exists rather than the one that is planned. |
 
 Steps 1a–1d are independent of 1e and 1f and can run in parallel in two pairs
 (1a with 1c, then their tests); 1f cannot start until 1e has happened, and 1e
-cannot start until 1a and 1c have landed.
+cannot start until 1a and 1c have landed. **Step 1g runs before 1e** despite its
+label: it was added after 1d, and its whole purpose is to improve the conditions
+1e is measured under, so running the pilot first would waste the pilot.
 
 ## Risks and mitigations
 
