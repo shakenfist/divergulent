@@ -214,6 +214,14 @@ cost table.
    fingerprint happens to carry one, a disagreement between the two is worth
    reading and is reported in the findings — a signed human verdict contradicting
    a fresh blind label is interesting about *both*. It does not enter the set.
+   They are also **anchored**, which step 1f must say when it reports the
+   cross-check: they were collected through interfaces that showed the LLM's
+   draft category and offered taking it as the first listed choice
+   (`review.py:1418-1419`), so agreement between one of them and a blind label is
+   not two independent readings landing in the same place. All 424 share a single
+   `decided_by`, so the regime cannot be recovered per row; treat every one of
+   them as anchored. Agreement is therefore an upper bound and disagreement is
+   the more informative direction.
 6. **Stratified with recorded inclusion probabilities, not a flat random
    sample.** At a ~10% base rate a flat sample of a few hundred yields too few
    positives to bound recall usefully. The frame therefore over-samples the
