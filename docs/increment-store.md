@@ -24,6 +24,7 @@ run it, its flags and its request pacing are in
 The archive is run by volunteers, so the crawl spreads its downloads over a
 time budget instead of fetching as fast as it is allowed to.
 
+Uploads whose version cannot be parsed are left out, so a pair either side of one measures two uploads rather than one.
 Uploads are paired in Debian version order. That is not necessarily the order
 they were published in, nor their ancestry: a security update or backport sorts
 between uploads it may not descend from, so read its pairs with that in mind.

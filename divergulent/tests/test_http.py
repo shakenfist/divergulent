@@ -127,8 +127,7 @@ class HttpClientTestCase(testtools.TestCase):
             client.get_json('https://repology.org/x', cache_namespace='r', cache_key='k', ttl_seconds=100))
 
     def test_truncated_read_returns_none(self):
-        # IncompleteRead is an HTTPException, not an OSError, so it reached the
-        # caller as an exception while every other failure became None.
+        # IncompleteRead is an HTTPException, not an OSError, but must still become None.
         def urlopen(request, timeout=None):
             raise IncompleteRead(b'half a body')
 

@@ -227,6 +227,15 @@ class WorklistTestCase(testtools.TestCase):
                 json.dump({'single_blob': ['alpha'], 'corpus_build_date': '2026-06-21'}, handle)
             self.assertRaises(ValueError, crawl.read_worklist, path)
 
+    def test_a_package_name_that_is_not_a_path_component_is_refused(self):
+        for name in ('../..', '/etc', 'a/b', '..'):
+            with tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, 'census.json')
+                with open(path, 'w', encoding='utf-8') as handle:
+                    json.dump({'single_blob': [name], 'contains_blob': [], 'corpus_build_date': '2026-06-21'},
+                              handle)
+                self.assertRaises(ValueError, crawl.read_worklist, path)
+
 
 class CrawlTestCase(testtools.TestCase):
     """The crawl itself, over a synthetic archive."""
@@ -284,6 +293,24 @@ class CrawlTestCase(testtools.TestCase):
         self.assertEqual(0, stats.pairs_skipped)
         self.assertEqual(1, stats.deltas)
         self.assertEqual('delta', _rows(self.work_dir)[-1]['state'])
+
+    def test_a_local_read_error_becomes_a_row_and_the_crawl_carries_on(self):
+        archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2').add('alpha', '1.0-3')
+        calls = []
+
+        def delta(from_dsc, to_dsc, *, workspace, max_unpack_bytes):
+            calls.append(to_dsc)
+            if len(calls) == 1:
+                raise FileNotFoundError('vanished .dsc')
+            return reconstruct.TreeDelta(added=3, removed=1)
+
+        _http, stats = self._run(archive, delta=delta)
+
+        rows = _rows(self.work_dir)
+        self.assertEqual(['error', 'delta'], [row['state'] for row in rows])
+        self.assertTrue(rows[0]['error'].startswith('local-failed: '), rows[0]['error'])
+        self.assertEqual(1, stats.errors)
+        self.assertEqual(1, stats.deltas)
 
     def test_a_failed_fetch_becomes_a_row_with_an_error(self):
         archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2')

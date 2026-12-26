@@ -24,8 +24,8 @@ comparing happen between them and add to the elapsed time.
 
 Resumability is the point of the layout, because a run of this length will be
 interrupted. ``increments.jsonl`` under the work directory is the honest
-accounting: one terminal row per ``(package, from_version, to_version)``,
-appended as each pair finishes, with a pair that could not be computed recorded
+accounting: one row per attempt at a ``(package, from_version, to_version)``,
+appended as each pair finishes (the last row for a key is the answer), with a pair that could not be computed recorded
 as a row carrying an error rather than left as a gap. A restart reads that file
 and skips what it holds, retrying only rows whose error was a failed fetch --
 which the client cannot tell from throttling, so a blip is never baked in.
@@ -155,7 +155,7 @@ def read_worklist(path: str) -> tuple[list[str], str]:
     packages: list[str] = []
     for key in ('single_blob', 'contains_blob'):
         names = report.get(key)
-        if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
+        if not isinstance(names, list) or not all(isinstance(name, str) and _is_safe_name(name) for name in names):
             raise ValueError('%s: %s is not a list of package names' % (path, key))
         packages.extend(names)
 
@@ -259,7 +259,7 @@ class _Store:
 
     def fetch(self, source, package: str, version: str, upload_file) -> str | SnapshotFailure:
         """Put one upload file in place, returning its path beside the upload's others."""
-        if not _is_safe_name(upload_file.name) or not _is_safe_name(version):
+        if not _is_safe_name(package) or not _is_safe_name(upload_file.name) or not _is_safe_name(version):
             return SnapshotFailure('file', upload_file.name, 'unusable file name for %s' % version)
 
         canonical = os.path.join(self._dir, package, 'by-hash', upload_file.sha1[:2], upload_file.sha1)
@@ -428,9 +428,12 @@ def crawl(packages: list[str], work_dir: str, *, make_source: Callable[[float], 
 
     try:
         for package, from_version, to_version in pending:
-            row = _pair(package, from_version, to_version, source=source, store=store,
-                        indexes=indexes.setdefault(package, {}), delta=delta, workspace=workspace,
-                        max_unpack_bytes=max_unpack_bytes)
+            try:
+                row = _pair(package, from_version, to_version, source=source, store=store,
+                            indexes=indexes.setdefault(package, {}), delta=delta, workspace=workspace,
+                            max_unpack_bytes=max_unpack_bytes)
+            except OSError as error:
+                row = _error_row(package, from_version, to_version, 'local-failed: %s' % error)
             results.append(row)
             counter = counters[row['state']]
             setattr(stats, counter, getattr(stats, counter) + 1)

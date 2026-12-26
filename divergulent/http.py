@@ -122,10 +122,8 @@ class HttpClient:
                     return None
                 return data
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
-            # HTTPException covers a truncated body (IncompleteRead), which is not an
-            # OSError and so used to reach the caller as an exception while every other
-            # failure became None. A caller crawling thousands of files cannot have one
-            # kind of failure arrive by a different route than the rest.
+            # HTTPException (IncompleteRead on a truncated body) is not an OSError, and
+            # every failure must leave by the same route: None.
             return None
 
     def _throttle(self, url: str) -> None:

@@ -334,6 +334,7 @@ def tree_delta(from_tree: str, to_tree: str, *,
             return outcome
         added += outcome[0]
         removed += outcome[1]
+        binary += outcome[2]
     return TreeDelta(added=added, removed=removed, binary_files=binary)
 
 
@@ -394,8 +395,12 @@ def remove_tree(path: str) -> None:
 
 
 def _changed_lines(before: str, after: str, *,
-                   run: Callable[..., subprocess.CompletedProcess]) -> tuple[int, int] | ReconstructionFailure:
-    """Added and removed lines between two files, from ``diff``.
+                   run: Callable[..., subprocess.CompletedProcess]) -> tuple[int, int, int] | ReconstructionFailure:
+    """Added lines, removed lines and whether ``diff`` judged the files binary.
+
+    ``diff`` decides text from binary on its own buffer, which can disagree
+    with the sniff in ``_has_nul``; its ``Binary files ... differ`` message is
+    the last word, so a file it reports that way is a binary file here too.
 
     The line formats ask for one record per changed line, marked with its side
     and holding the line itself without its newline, so splitting the output
@@ -408,7 +413,7 @@ def _changed_lines(before: str, after: str, *,
                  '--old-line-format=-%l\n',
                  '--new-line-format=+%l\n',
                  '--unchanged-line-format=',
-                 _path_or_empty(before), _path_or_empty(after)]
+                 '--', _path_or_empty(before), _path_or_empty(after)]
     try:
         result = run(arguments, timeout=DIFF_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -420,13 +425,16 @@ def _changed_lines(before: str, after: str, *,
 
     added = removed = 0
     for record in (result.stdout or b'').split(b'\n'):
+        # Every line record starts with its side, so only diff's own message starts this way.
+        if record.startswith(b'Binary files '):
+            return 0, 0, 1
         if len(record) < 2:
             continue
         if record.startswith(b'+'):
             added += 1
         elif record.startswith(b'-'):
             removed += 1
-    return added, removed
+    return added, removed, 0
 
 
 def _path_or_empty(path: str) -> str:

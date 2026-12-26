@@ -56,8 +56,8 @@ deserves -- `--budget-hours 0.5` -- rather than the default.
 
 ### Output
 
-`increments.jsonl` under the work directory, append-only, one terminal row per
-`(source_package, from_version, to_version)`:
+`increments.jsonl` under the work directory, append-only, one row appended per attempt at a
+`(source_package, from_version, to_version)`; the last row for a key is the answer:
 
 | Field | Meaning |
 |-------|---------|

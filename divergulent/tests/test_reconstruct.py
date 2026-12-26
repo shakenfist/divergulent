@@ -289,6 +289,12 @@ class TreeDeltaTestCase(ScratchTestCase):
         self.assertEqual((0, 0, 0), (delta.added, delta.removed, delta.changed))
         self.assertEqual(1, delta.binary_files)
 
+    def test_a_file_diff_calls_binary_that_the_sniff_missed_is_still_tallied(self):
+        before, after = self.tree_pair({'blob': b'one\n'}, {'blob': b'two\n'})
+        run = FakeRun(returncode=1, stdout=b'Binary files a/blob and b/blob differ\n')
+        result = reconstruct.tree_delta(before, after, run=run)
+        self.assertEqual((0, 0, 1), (result.added, result.removed, result.binary_files))
+
     def test_a_symbolic_link_is_not_followed(self):
         before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'one\n'})
         os.symlink('/etc/hostname', os.path.join(before, 'link'))
