@@ -321,9 +321,14 @@ crawls with 3b and 3c. 3f is the management session's, not a sub-agent's.
 
 Each item is falsifiable and the management session runs it.
 
-1. `divergulent/sources/snapshot.py` exists, and no request in it is built
-   outside `HttpClient`: `grep -n 'urllib\|http\.client\|urlopen' ` over that
-   file returns nothing.
+1. `divergulent/sources/snapshot.py` exists and issues no request of its own:
+   `grep -n 'urlopen\|HTTPConnection\|urllib.request' ` over that file returns
+   nothing. **Amended during 3b** from a grep for `urllib` and `http.client`
+   outright, which was too blunt: it forbade `urllib.parse.quote` and catching
+   `http.client.HTTPException`, neither of which issues a request, and the
+   first version of the adapter hand-rolled a percent-encoder to satisfy it.
+   The criterion is about where requests are made, not which modules are
+   named.
 2. Reconstructing the ten captured anacron uploads from the committed
    fixtures, under `unshare -rn`, reproduces
    `PLAN-patch-increments.md:72-82` exactly — 1688, 7, 0, 0, 0, 40, 2, 0,
@@ -371,6 +376,32 @@ Each item is falsifiable and the management session runs it.
   snapshot reports rather than a window, and the fetches are spread over a
   12-hour budget rather than run at the 1 s default. The second reversed
   decision 3 as first drafted, which had added no host-interval entry at all.
+- Back brief answered 2026-12-26 (AEDT): the crawl may run once 3a to 3e are
+  committed; the budget is 12 hours with a 1 s floor and a 10 s ceiling; the
+  work directory is `../divergulent-reviews/increments`, alongside the corpus;
+  and this session may push and open the pull request.
+
+- **Two refinements to decisions 5, 6 and 8, found by reading the recorded
+  `srcfiles` responses rather than by planning.** That index declares every
+  file's name and size before anything is downloaded, so the size bound applies
+  *before the fetch* and not only before extraction, and the orig's identity is
+  the SHA-1 snapshot already reports, so deduplicating an orig across uploads
+  and detecting a moved one cost no download at all. Both are implemented in
+  3b. The `.dsc` is still fetched, because `dpkg-source` needs the file.
+
+- **Step 3b changed `divergulent/http.py`, which is outside this phase's stated
+  surface.** `_fetch` caught `URLError`, `TimeoutError` and `OSError`, so a
+  truncated body -- `http.client.IncompleteRead`, which is an `HTTPException`
+  and not an `OSError` -- reached the caller as an exception while every other
+  failure became `None`, against the method's own documented contract. The
+  adapter had pushed that guard up to its callers instead. Fixed at the root
+  with a test, because a crawl of tens of thousands of files cannot have one
+  failure mode arrive by a different route than the rest.
+
+- Step 3a added `setuptools` and `setuptools_scm` to the `test` extra, which
+  its row did not ask for: the sdist test imports both, and `setuptools_scm`'s
+  file finder is what decides an sdist's contents. Neither is a runtime
+  dependency, so decision 10 stands.
 
 ## Back brief
 
