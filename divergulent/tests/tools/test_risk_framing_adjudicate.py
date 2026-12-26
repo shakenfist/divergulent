@@ -176,6 +176,22 @@ class AdjudicateTestCase(testtools.TestCase):
         """A run whose exit status is not 0, so the refusal paths can be asserted on."""
         return self._run(answers, *extra, status=status, **kwargs)
 
+    def _labels(self):
+        with open(self.output, encoding='utf-8') as handle:
+            return json.load(handle)['labels']
+
+    def _passes(self):
+        return {fingerprint: len(entry['adjudications'])
+                for fingerprint, entry in self._labels().items()}
+
+
+class SessionRefusalTestCase(AdjudicateTestCase):
+    """What ``main`` refuses before a single item is shown.
+
+    Their own case rather than the shared base's: on the base every subclass inherits them and
+    re-runs all nine, which multiplies the suite's count without adding a check.
+    """
+
     def test_output_may_not_be_the_frame_file(self):
         self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
         with open(self.frame_path, 'rb') as handle:
@@ -269,14 +285,6 @@ class AdjudicateTestCase(testtools.TestCase):
             status = adjudicate.main(argv)
         self.assertEqual(2, status)
         self.assertFalse(os.path.exists(self.output))
-
-    def _labels(self):
-        with open(self.output, encoding='utf-8') as handle:
-            return json.load(handle)['labels']
-
-    def _passes(self):
-        return {fingerprint: len(entry['adjudications'])
-                for fingerprint, entry in self._labels().items()}
 
 
 class ResumeTestCase(AdjudicateTestCase):

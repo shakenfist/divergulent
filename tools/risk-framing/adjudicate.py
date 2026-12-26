@@ -27,6 +27,11 @@ and collapsing those into ``no`` would manufacture ground-truth negatives that t
 scored against. Kept separate, they can be reported as their own stratum and bounded in both
 directions; folded in either direction they silently move the measured rate.
 
+The axes, their wording and their keys are declared once, in ``PROMPTS``: this tool generates its
+keystroke prompts from that declaration and ``adjudicate_web.py`` generates its form from the same
+one, so a label file written by either is readable by the other and a session begun in one is
+finished in the other.
+
 Every database is opened read-only; the only write is ``--output``, rewritten atomically after
 each answer so an interrupted session loses at most the item in hand. No ledger write, no network
 and no model call.
@@ -78,18 +83,47 @@ from divergulent.classify import risk
 from divergulent.classify import terminal
 from divergulent.classify import triage
 
-AXES = ('fixes_security', 'alters_mechanism')
 
-_QUESTIONS = {
-    'fixes_security': 'Does this patch address a vulnerability?',
-    'alters_mechanism': (
-        'Does it change a security-relevant behaviour?\n'
-        '    (input or bounds validation, sizing, integer handling, auth or permission logic,\n'
-        '     crypto, privilege or sandbox handling, escaping of untrusted data, a hardening flag)'),
-}
+class Choice(typing.NamedTuple):
+    """One answer an axis accepts: the key which picks it, and the value recorded for it."""
 
-_ANSWERS = {'y': 'yes', 'n': 'no', 'u': 'unclear'}
-_CONFIDENCES = {'l': 'low', 'm': 'medium', 'h': 'high'}
+    key: str
+    value: str
+
+
+class Axis(typing.NamedTuple):
+    """One question put to the adjudicator: what it is called, how it reads, what it takes."""
+
+    name: str
+    question: str
+    choices: tuple[Choice, ...]
+    note: str = ''
+
+    @property
+    def values(self) -> tuple[str, ...]:
+        """Every value this axis records, in the order its choices are offered."""
+        return tuple(choice.value for choice in self.choices)
+
+
+_TRIVALENT = (Choice('y', 'yes'), Choice('n', 'no'), Choice('u', 'unclear'))
+
+AXES = (
+    Axis('fixes_security', 'Does this patch address a vulnerability?', _TRIVALENT),
+    Axis('alters_mechanism', 'Does it change a security-relevant behaviour?', _TRIVALENT,
+         note=('input or bounds validation, sizing, integer handling, auth or permission logic, crypto, '
+               'privilege or sandbox handling, escaping of untrusted data, a hardening flag')),
+)
+
+CONFIDENCE = Axis('confidence', 'How confident are you in that reading?',
+                  (Choice('l', 'low'), Choice('m', 'medium'), Choice('h', 'high')))
+
+# Everything one item is asked, in order. A front end generates its keystroke prompts or its form
+# from this declaration and from nothing else, so a consumer adjudicating on other axes replaces
+# the declaration rather than either front end.
+PROMPTS = AXES + (CONFIDENCE,)
+
+REASON_FIELD = 'reason'
+REASON_QUESTION = 'Why, in a line:'
 
 _SKIP = 'skip'
 _QUIT = 'quit'
@@ -284,18 +318,20 @@ def passes_owed(entry: dict, fingerprint: str, readjudicate: list[str]) -> int:
     return max(0, 1 + readjudicate.count(fingerprint) - done)
 
 
-def prompt(question: str, choices: dict[str, str]) -> str:
-    """Ask until one of ``choices`` or a control key comes back; raise :class:`Quit` on quit or EOF."""
-    keys = '/'.join('%s (%s)' % (value, key) for key, value in choices.items())
+def prompt(axis: Axis) -> str:
+    """Ask ``axis`` until a choice or a control key comes back; raise :class:`Quit` on quit or EOF."""
+    keys = '/'.join('%s (%s)' % (choice.value, choice.key) for choice in axis.choices)
     controls = ', '.join('%s (%s)' % (name, key) for key, name in _CONTROLS.items())
+    by_key = {choice.key: choice.value for choice in axis.choices}
+    question = '%s\n    (%s)' % (axis.question, axis.note) if axis.note else axis.question
     while True:
         try:
-            answer = input('%s\n  %s, %s: ' % (question, keys, controls)).strip().lower()
+            answer = input('\n%s\n  %s, %s: ' % (question, keys, controls)).strip().lower()
         except EOFError:
             print()
             raise Quit()
-        if answer in choices:
-            return choices[answer]
+        if answer in by_key:
+            return by_key[answer]
         if _CONTROLS.get(answer) == _QUIT:
             raise Quit()
         if _CONTROLS.get(answer) == _SKIP:
@@ -303,34 +339,61 @@ def prompt(question: str, choices: dict[str, str]) -> str:
         print('  not an answer: %r' % answer)
 
 
-def ask_item(shown: GateDiff, *, adjudicator: str) -> dict | None:
-    """Ask both axes, a confidence and a reason. ``None`` means the item was skipped undecided."""
-    started = time.monotonic()
-    record = {}
-    for axis in AXES:
-        answer = prompt('\n%s' % _QUESTIONS[axis], _ANSWERS)
-        if answer == _SKIP:
-            return None
-        record[axis] = answer
-    confidence = prompt('\nHow confident are you in that reading?', _CONFIDENCES)
-    if confidence == _SKIP:
-        return None
-    record['confidence'] = confidence
-    try:
-        record['reason'] = input('\nWhy, in a line: ').strip()
-    except EOFError:
-        print()
-        raise Quit()
+def answers_from(values) -> dict:
+    """One item's answers taken from a ``{name: value}`` mapping; anything off an axis raises.
+
+    A form posts whatever the browser sends, so the declaration's own vocabulary is what accepts
+    it. The terminal front end re-asks instead of raising, and neither can record a value the
+    other would refuse.
+    """
+    answers = {}
+    for axis in PROMPTS:
+        value = values.get(axis.name)
+        if value not in axis.values:
+            raise ValueError('%s: %r is not one of %s' % (axis.name, value, ', '.join(axis.values)))
+        answers[axis.name] = value
+    answers[REASON_FIELD] = (values.get(REASON_FIELD) or '').strip()
+    return answers
+
+
+def build_record(answers: dict, shown: GateDiff, *, adjudicator: str,
+                 elapsed_seconds: float | None) -> dict:
+    """One adjudication in the shape every front end writes: the answers, who, when, and what was read.
+
+    Built here rather than at each front end because labels from two of them are pooled in one
+    file and re-analysed together. ``elapsed_seconds`` is ``None`` when the front end could not
+    time the reading -- a browser session resumed after a restart, whose page went up before this
+    process did -- so a missing timing reads as absent rather than as an instant answer.
+    """
+    record = dict(answers)
     record.update({
         'adjudicator': adjudicator,
         'recorded_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'elapsed_seconds': round(time.monotonic() - started, 3),
+        'elapsed_seconds': elapsed_seconds,
         'shown_chars': shown.shown_chars,
         'original_chars': shown.original_chars,
         'truncated': shown.truncated,
         'projected': shown.projected,
     })
     return record
+
+
+def ask_item(shown: GateDiff, *, adjudicator: str) -> dict | None:
+    """Ask every declared question, then the reason. ``None`` means the item was skipped undecided."""
+    started = time.monotonic()
+    answers = {}
+    for axis in PROMPTS:
+        answer = prompt(axis)
+        if answer == _SKIP:
+            return None
+        answers[axis.name] = answer
+    try:
+        answers[REASON_FIELD] = input('\n%s ' % REASON_QUESTION).strip()
+    except EOFError:
+        print()
+        raise Quit()
+    return build_record(answers, shown, adjudicator=adjudicator,
+                        elapsed_seconds=round(time.monotonic() - started, 3))
 
 
 def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudicator: str,
@@ -393,39 +456,50 @@ def print_tally(tally: dict[str, int], state: dict, frame: dict, output: str) ->
     print('%d of %d frame members now carry a label; wrote %s' % (decided, total, output))
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def add_session_arguments(parser: argparse.ArgumentParser) -> None:
+    """Declare the arguments every front end takes, so both spell them the same."""
     parser.add_argument('corpus_dir', help='corpus directory holding ledger.sqlite and bodies/')
     parser.add_argument('--frame', required=True, help="sample.py's sampling frame JSON")
     parser.add_argument('--output', required=True, help='label file to append to (created if absent)')
     parser.add_argument('--adjudicator', required=True, help='who is reading, recorded with every answer')
     parser.add_argument('--readjudicate', action='append', default=[], metavar='FINGERPRINT',
                         help='ask for one further independent pass over this member; repeatable')
-    args = parser.parse_args(argv)
 
+
+def open_session(args) -> tuple[dict, dict]:
+    """Check one session's arguments and read its ``(frame, labels)``.
+
+    Raises :class:`ValueError` carrying the line to print. A frame mismatch, a moved ledger or an
+    output file that is something else are as fatal to a browser session as to a terminal one, so
+    both refuse on the same checks in the same order.
+    """
     for name, exists in (('ledger.sqlite', os.path.isfile), ('bodies', os.path.isdir)):
         path = os.path.join(args.corpus_dir, name)
         if not exists(path):
-            print('error: %s not found' % path, file=sys.stderr)
-            return 2
+            raise ValueError('%s not found' % path)
     if not args.adjudicator.strip():
-        print('error: --adjudicator must name someone', file=sys.stderr)
-        return 2
+        raise ValueError('--adjudicator must name someone')
     if os.path.realpath(args.output) == os.path.realpath(args.frame):
-        print('error: --output must not be the --frame file; the frame is the pinned input', file=sys.stderr)
-        return 2
-
-    try:
-        frame = load_frame(args.frame)
-        state = load_labels(args.output, frame)
-        check_ledger_pin(os.path.join(args.corpus_dir, 'ledger.sqlite'), frame)
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        print('error: %s' % exc, file=sys.stderr)
-        return 2
+        raise ValueError('--output must not be the --frame file; the frame is the pinned input')
+    frame = load_frame(args.frame)
+    state = load_labels(args.output, frame)
+    check_ledger_pin(os.path.join(args.corpus_dir, 'ledger.sqlite'), frame)
     unknown = sorted(set(args.readjudicate) - {member['fingerprint'] for member in frame['members']})
     if unknown:
-        print('error: --readjudicate names %d fingerprint(s) absent from %s' % (len(unknown), args.frame),
-              file=sys.stderr)
+        raise ValueError('--readjudicate names %d fingerprint(s) absent from %s'
+                         % (len(unknown), args.frame))
+    return frame, state
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    add_session_arguments(parser)
+    args = parser.parse_args(argv)
+
+    try:
+        frame, state = open_session(args)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print('error: %s' % exc, file=sys.stderr)
         return 2
 
     try:
