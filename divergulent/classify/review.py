@@ -1118,12 +1118,10 @@ def resolve_fingerprint(conn: sqlite3.Connection, query: str) -> tuple[str | Non
     ``(None, [])`` for no match, and ``(None, matches)`` when the prefix is
     ambiguous (so the caller can list the candidates rather than guess).
     """
-    # A PREFIX, not a pattern: unescaped, a reviewer's '%' matches every
-    # fingerprint in the ledger, so resolution turns on how many there are. The
-    # ESCAPE clause is unobservable for hex fingerprints (escaped or not, the
-    # pattern matches nothing) and no test asserts it; it stays because the
-    # escape and the clause are one idiom, and half of it is wrong anywhere the
-    # column can hold a backslash.
+    # A PREFIX, not a pattern: an unescaped '%' would match every fingerprint in
+    # the ledger. No test can observe the ESCAPE clause on hex fingerprints; it
+    # stays because the escape without it is wrong wherever a column can hold a
+    # backslash.
     pattern = _escape_like(query) + '%'
     rows = conn.execute(
         'SELECT fingerprint FROM ('
