@@ -294,9 +294,18 @@ no new runtime request. `divergulent/bundle.py` and
 `divergulent/sources/bundle_backed.py` are untouched.
 
 **12. The crawl covers all 154 opaque packages.** Both shapes, per decision 3
-of *What the survey found*. The worklist comes from the published bundle's
-`shape` key — which phase 2 put there, so phase 3's work list is phase 2's
-output and needs no new measurement.
+of *What the survey found*.
+
+**Corrected during 3e's briefing:** the worklist does *not* come from the
+published bundle's `shape` key. Phase 2 added that key to the builder, and no
+bundle has been built since, so every published bundle still reads `unknown`
+for every package — the same gap phase 2 reported. The worklist is phase 1's
+committed census instead: `tools/blob-shape/results-trixie-corpus.json`, whose
+`single_blob` (116 names) and `contains_blob` (38 names) arrays are exactly the
+154. That file is committed evidence and needs no fetch, but it carries a
+`corpus_build_date` of 2026-06-21 and phase 1's findings warn that individual
+membership is the part most likely to have gone stale, so the crawl records
+which worklist it used and that date alongside its results.
 
 ## Step plan
 
