@@ -122,6 +122,20 @@ presence**: `record` looks for the file and skips the corresponding pass
 if it is not there, so an operator who never runs them gets exactly the
 old behaviour.
 
+Each download is bounded (`classify/fetch.py`): the stream is refused past
+a per-source ceiling sized against the real artifact (128 MB for the
+tracker JSON, 64 MB for `by_inst` and for the compressed BTS index, which
+is refused again past 256 MB *decompressed*), and a refusal removes the
+partial file rather than leaving something that would parse short. `--url`
+accepts `http`, `https` and `file` and nothing else (a redirect into any
+other scheme is refused too), so a mirrored export on disk still works. The
+two are not equal trust decisions: the BTS index is negative evidence, but a
+forged Security Tracker row can settle a category, so the default HTTPS origin
+is the control there and a hand-mirrored tracker export is the stronger choice. If a pull starts refusing because an artifact has
+genuinely outgrown its ceiling, raise that constant in the module rather
+than working around it — the ceiling is a statement about the artifact's
+size, and growing past it is worth noticing once.
+
 Cadence, honestly:
 
 - `bts` — no more than weekly. The index it downloads is rebuilt by CI
@@ -161,6 +175,55 @@ It prints a long stats line — `decisions appended/skipped/superseded`,
 the per-axis counts, `external decisions appended/skipped/superseded` —
 which is the record of what the pass actually did. Read it; a run that
 appended nothing means the ledger already reflected the current rules.
+
+### `RECORD ERRORS` — a patch the pass could not read
+
+Above that stats line the run may print, to stderr:
+
+```
+RECORD ERRORS: 3 fingerprint(s) could not be read or classified; they carry
+a record-error observation and no category decision from this run
+```
+
+That means the body the fingerprint index names is missing from the
+content-addressed store, or will not decode. The run **completes**: the
+affected fingerprints are skipped individually, each leaves a
+`record-error` observation whose evidence names its representative sha and
+the exception, and every other fingerprint is recorded as usual. A
+fingerprint never recorded before carries no category decision, so it is
+*unassessed*, never settled; one recorded earlier keeps its earlier decision
+alongside the new observation.
+
+What to do:
+
+1. `divergulent-classify status` to confirm the corpus is the one you
+   think it is.
+2. Re-run the corpus crawl for the affected packages — the observation's
+   evidence starts with the sha, and `patches.jsonl` maps it back to
+   `(source_package, version, patch_name)`. A truncated or interrupted
+   crawl is the usual cause.
+3. `divergulent-classify record` again. A fingerprint that now reads is
+   decided normally and its stale error row is **retracted**, so the
+   count returns to zero on its own once the corpus is whole. The run
+   reports that as `retracted N stale record-error observation(s)`.
+
+4. Do not `export` or commit a ledger built over a corpus that reported
+   `RECORD ERRORS`: the export is append-only, so the error rows and their
+   later retractions would both land in the published diff. Repair the
+   corpus and re-run `record` first.
+
+`record` commits every 2000 fingerprints, so an interrupted run keeps the
+decisions already written but leaves the derived `current_verdict` cache and
+the category-enum version as they were before the run. Re-run `record`
+(idempotent; it resumes at the failure) before reading or exporting the
+ledger. `build` instead deletes its partial output.
+
+The `risk` and `triage` passes read bodies straight from the fingerprint
+index and do not skip a fingerprint carrying a `record-error`: do not run
+them until the corpus is repaired.
+
+A rising count across runs, rather than one that clears, means the corpus
+is losing bodies — look at the store, not at the recorder.
 
 ## 3. `risk` — the security-risk gate (costs LLM budget)
 
@@ -245,6 +308,17 @@ Both record byte-identical verdicts against the same ledger, so they are
 interchangeable; pick whichever suits the session. Human verdicts are
 signed with Sigstore and top the precedence order — nothing outranks
 them.
+
+**Your Sigstore identity becomes public.** Signing binds the decision to
+the OIDC identity you authenticated with — an email address — and that
+address is stored in the decision row's `signed_by`, exported to JSONL,
+and committed to the *public* `shakenfist/divergulent-reviews`
+repository. That is the point of it: a human verdict outranks every other
+tier, so it carries who stood behind it. It does **not** reach the
+published classification bundle, so a client reading a verdict never
+sees it. Choose the identity you are willing to have in a public git
+history before the first signature, because superseding a decision does
+not remove the row that carried it.
 
 - `review` drains the priority queue in the terminal, `--limit`
   defaulting to 10, and authenticates to Sigstore **once** per session.

@@ -18,19 +18,28 @@ Unlike a CVE, a bug reference maps to no category, so the BTS check only ever
 produces a provenance corroboration/contradiction signal (``cross_reference``),
 never a settled category. Curation-side only: no client command imports
 ``classify/``.
+
+The index is deliberately UNSIGNED -- it is public data, regenerable at will from
+UDD, and nothing in it is a secret. But note the asymmetry, because
+"regenerable" is not the same as "integrity-irrelevant" for this input: the tier
+uses it as NEGATIVE evidence. A patch that cites a bug this index does not
+contain records a ``claim-unconfirmed`` observation, which is a nudge toward
+human review. So an index with rows REMOVED does not produce a wrong verdict; it
+produces a missing nudge, silently, on exactly the patch that carried a forged
+bug reference. The only control today is TLS to GitHub Releases, which ``--url``
+removes by design. Treat a hand-mirrored index as the operator's own
+responsibility, and prefer the default URL when the cross-reference is being
+relied on.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
-import gzip
 import os
-import shutil
 import sqlite3
 import tempfile
-import urllib.request
 
-from divergulent.http import DEFAULT_USER_AGENT
+from divergulent.classify import fetch
 
 # The default source is the rolling ``bts`` GitHub prerelease: a gzipped
 # ``bug<TAB>source<TAB>status`` TSV rebuilt weekly from UDD (bugs + archived_bugs)
@@ -44,6 +53,11 @@ BTS_FILENAME = 'bts.sqlite'
 # BTS statuses that mean the bug is still live (vs closed/done).
 OPEN_STATUSES = frozenset({'pending', 'forwarded', 'pending-fixed'})
 _FETCH_TIMEOUT = 120
+# Two ceilings, because the artifact is gzipped: MAX_SNAPSHOT_BYTES bounds the
+# bytes on the wire, MAX_INDEX_BYTES what they decompress to. One row per Debian
+# bug ever filed is ~20 MB of TSV, a few MB compressed.
+MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
+MAX_INDEX_BYTES = 256 * 1024 * 1024
 
 
 def default_bts_path(corpus_dir: str) -> str:
@@ -75,24 +89,19 @@ def parse_bug_index(text: str) -> list[tuple[int, str, str]]:
 
 
 def _download(url: str, dest_path: str) -> None:
-    """Fetch ``url`` to ``dest_path`` (injectable seam; default uses urllib)."""
-    request = urllib.request.Request(url, headers={'User-Agent': DEFAULT_USER_AGENT})
-    with urllib.request.urlopen(request, timeout=_FETCH_TIMEOUT) as response, open(dest_path, 'wb') as out:
-        shutil.copyfileobj(response, out)
+    """Fetch ``url`` to ``dest_path`` (injectable seam; bounded, see ``fetch``)."""
+    fetch.download(url, dest_path, max_bytes=MAX_SNAPSHOT_BYTES, timeout=_FETCH_TIMEOUT)
 
 
 def _read_maybe_gzip(path: str) -> str:
-    """Read ``path`` as text, transparently decompressing a gzipped file.
+    """Read the downloaded index as text, decompressing a gzipped export.
 
     The hosted artifact is ``bts-index.tsv.gz``; an operator's own export may be a
-    plain TSV. Detect gzip by its ``\\x1f\\x8b`` magic so ``pull`` accepts either
-    without the caller having to say which.
+    plain TSV, so ``pull`` accepts either without the caller having to say which.
+    Bounded at :data:`MAX_INDEX_BYTES` because the download ceiling bounds the
+    COMPRESSED artifact and says nothing about what it expands to.
     """
-    with open(path, 'rb') as handle:
-        raw = handle.read()
-    if raw[:2] == b'\x1f\x8b':
-        raw = gzip.decompress(raw)
-    return raw.decode('utf-8', errors='replace')
+    return fetch.read_maybe_gzip(path, max_bytes=MAX_INDEX_BYTES)
 
 
 def write_snapshot(path: str, rows: list[tuple[int, str, str]], *,

@@ -30,18 +30,20 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
-import shutil
 import sqlite3
 import tempfile
-import urllib.request
 
-from divergulent.http import DEFAULT_USER_AGENT
+from divergulent.classify import fetch
 
 # popcon publishes the by_inst table at a stable URL. Overridable for a mirror or
 # a hand-hosted snapshot, mirroring the cache-bundle URL override.
 POPCON_URL = 'https://popcon.debian.org/by_inst'
 POPCON_FILENAME = 'popcon.sqlite'
 _FETCH_TIMEOUT = 60
+# ``by_inst`` is one text line per binary package -- ~13 MB at the time of
+# writing, and it grows with the archive rather than with anything an attacker
+# chooses.
+MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 
 
 def default_popcon_path(corpus_dir: str) -> str:
@@ -79,10 +81,8 @@ def parse_by_inst(text: str) -> list[tuple[str, int, int]]:
 
 
 def _download(url: str, dest_path: str) -> None:
-    """Fetch ``url`` to ``dest_path`` (injectable seam; default uses urllib)."""
-    request = urllib.request.Request(url, headers={'User-Agent': DEFAULT_USER_AGENT})
-    with urllib.request.urlopen(request, timeout=_FETCH_TIMEOUT) as response, open(dest_path, 'wb') as out:
-        shutil.copyfileobj(response, out)
+    """Fetch ``url`` to ``dest_path`` (injectable seam; bounded, see ``fetch``)."""
+    fetch.download(url, dest_path, max_bytes=MAX_SNAPSHOT_BYTES, timeout=_FETCH_TIMEOUT)
 
 
 def write_snapshot(path: str, rows: list[tuple[str, int, int]], *,

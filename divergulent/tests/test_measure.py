@@ -349,3 +349,26 @@ class AppendOnlyDuplicateTestCase(testtools.TestCase):
         self.addCleanup(connection.close)
         (count,) = connection.execute('SELECT COUNT(*) FROM patch').fetchone()
         self.assertEqual(6, count)
+
+
+class ReadBodyTestCase(testtools.TestCase):
+    """``read_body`` turns its argument into two path components."""
+
+    def _corpus(self, text):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sha = body_sha256(text)
+        directory = os.path.join(tmp.name, 'bodies', sha[:2])
+        os.makedirs(directory)
+        with open(os.path.join(directory, sha), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return tmp.name, sha
+
+    def test_reads_a_stored_body(self):
+        corpus_dir, sha = self._corpus('--- a/x\n+++ b/x\n')
+        self.assertEqual('--- a/x\n+++ b/x\n', measure.read_body(corpus_dir, sha))
+
+    def test_read_body_refuses_a_path_component(self):
+        corpus_dir, _ = self._corpus('--- a/x\n')
+        for bad in ('../../../../etc/passwd', 'a/../../etc/passwd', 'A' * 64, 'abc'):
+            self.assertRaises(ValueError, measure.read_body, corpus_dir, bad)

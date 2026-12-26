@@ -57,6 +57,7 @@ from divergulent.classify import fingerprint as fp
 from divergulent.classify import generated as generated_mod
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import measure
+from divergulent.classify import terminal as terminal_mod
 from divergulent.classify.claim import extract_claim
 from divergulent.dep3 import BugRef
 
@@ -1065,14 +1066,15 @@ def fingerprints_for_package(index_path: str, query: str) -> set[str]:
     Case-insensitive substring match on the source-package name, so ``llvm`` finds
     every ``llvm-toolchain-*`` package's patches -- the package counterpart to the
     fingerprint cherry-pick, for hunting a theory across a package or a family.
-    Debian source-package names cannot contain SQL ``LIKE`` wildcards, so the
-    query is used directly.  Returns an empty set when nothing matches.
+    The query is escaped, so a ``%`` or ``_`` typed by the reviewer matches
+    itself rather than acting as a wildcard.  Returns an empty set when nothing
+    matches.
     """
     connection = sqlite3.connect(index_path)
     try:
         rows = connection.execute(
-            'SELECT DISTINCT fingerprint FROM patch WHERE source_package LIKE ?',
-            ('%' + query + '%',)).fetchall()
+            "SELECT DISTINCT fingerprint FROM patch WHERE source_package LIKE ? ESCAPE '\\'",
+            ('%' + _escape_like(query) + '%',)).fetchall()
     finally:
         connection.close()
     return {row[0] for row in rows}
@@ -1099,6 +1101,14 @@ class RequeueOutcome:
     created: bool
 
 
+def _escape_like(value: str) -> str:
+    """Escape LIKE's wildcards so ``value`` matches itself and nothing else.
+
+    Paired with ``ESCAPE '\\'`` at every call site.
+    """
+    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
 def resolve_fingerprint(conn: sqlite3.Connection, query: str) -> tuple[str | None, list[str]]:
     """Resolve a full-or-PREFIX fingerprint to the one it names; ``(resolved, matches)``.
 
@@ -1108,13 +1118,18 @@ def resolve_fingerprint(conn: sqlite3.Connection, query: str) -> tuple[str | Non
     ``(None, [])`` for no match, and ``(None, matches)`` when the prefix is
     ambiguous (so the caller can list the candidates rather than guess).
     """
+    # A PREFIX, not a pattern: an unescaped '%' would match every fingerprint in
+    # the ledger. No test can observe the ESCAPE clause on hex fingerprints; it
+    # stays because the escape without it is wrong wherever a column can hold a
+    # backslash.
+    pattern = _escape_like(query) + '%'
     rows = conn.execute(
         'SELECT fingerprint FROM ('
-        '  SELECT DISTINCT fingerprint FROM decision WHERE fingerprint LIKE ? '
+        "  SELECT DISTINCT fingerprint FROM decision WHERE fingerprint LIKE ? ESCAPE '\\' "
         '  UNION '
-        '  SELECT DISTINCT fingerprint FROM review_queue WHERE fingerprint LIKE ?'
+        "  SELECT DISTINCT fingerprint FROM review_queue WHERE fingerprint LIKE ? ESCAPE '\\' "
         ') ORDER BY fingerprint LIMIT 11',
-        (query + '%', query + '%')).fetchall()
+        (pattern, pattern)).fetchall()
     matches = [row[0] for row in rows]
     if len(matches) == 1:
         return matches[0], matches
@@ -1221,21 +1236,23 @@ def _real_fetch():
 def _page(text: str) -> None:
     """Show ``text`` through a pager so a big diff does not scroll off-screen.
 
-    Honours ``$PAGER`` (defaulting to ``less -FRX``: ``-F`` quits immediately if
-    the content fits one screen so short diffs are not trapped in the pager,
-    ``-R`` passes raw control chars, ``-X`` does not clear the screen). When
-    stdout is not a TTY, or no pager is available, or the pager errors, it falls
-    back to a plain ``print`` -- so scripted/non-interactive use is unaffected.
+    Honours ``$PAGER`` (see :func:`terminal.default_pager` for the default and
+    why it is what it is). When stdout is not a TTY, or no pager is available,
+    or the pager errors, it falls back to a plain ``print``, so
+    scripted/non-interactive use is unaffected. Both routes sanitise: dropping
+    ``less -R`` is not enough on its own, since ``$PAGER`` is the reviewer's own
+    and the fallback is a bare ``print``.
     """
     import os
     import shutil
     import subprocess
     import sys
 
+    text = terminal_mod.sanitise(text)
     if not sys.stdout.isatty():
         print(text)
         return
-    pager = os.environ.get('PAGER') or ('less -FRX' if shutil.which('less') else '')
+    pager = os.environ.get('PAGER') or terminal_mod.default_pager(shutil.which('less'))
     if not pager:
         print(text)
         return

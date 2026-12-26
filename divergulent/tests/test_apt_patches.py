@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import subprocess
@@ -8,7 +9,8 @@ import testtools
 
 from divergulent.dep3 import PatchClass
 from divergulent.sources.apt_patches import (AptSourcePatches, _download_source, _source_uris,
-                                             deb_src_available, fetch_patch_texts)
+                                             deb_src_available, fetch_patch_texts,
+                                             fetch_source_details)
 from divergulent.sources.debian_patches import DivergenceState
 
 
@@ -18,6 +20,18 @@ SAMPLE_URIS = (
     "bash_5.2.37-2.debian.tar.xz 50 SHA256:b\n"
     "'http://deb.debian.org/debian/pool/main/b/bash/bash_5.2.37-2.dsc' bash_5.2.37-2.dsc 20 SHA256:c\n"
 )
+
+
+# A --print-uris fixture whose sizes and digests match _BODIES, so the download
+# path can be exercised through the verification it now performs.
+_BODIES = {
+    'bash_5.2.37-2.dsc': b'Format: 3.0 (quilt)\n',
+    'bash_5.2.37-2.debian.tar.xz': b'not really xz, but a known body\n',
+}
+_VERIFIABLE_URIS = ''.join(
+    "'http://deb.debian.org/debian/pool/main/b/bash/%s' %s %d SHA256:%s\n"
+    % (name, name, len(body), hashlib.sha256(body).hexdigest())
+    for name, body in _BODIES.items())
 
 
 DEBIAN_ONLY = 'Description: distro tweak\nForwarded: not-needed\nOrigin: vendor\n\n--- a/x\n'
@@ -163,8 +177,25 @@ class DownloadTestCase(testtools.TestCase):
 
     def test_source_uris_picks_dsc_and_debian_tar(self):
         dsc, debian = _source_uris('bash', '5.2.37-2', run=self._run(SAMPLE_URIS))
-        self.assertTrue(dsc.endswith('.dsc'))
-        self.assertIn('.debian.tar.xz', debian)
+        self.assertTrue(dsc.url.endswith('.dsc'))
+        self.assertIn('.debian.tar.xz', debian.url)
+
+    def test_source_uris_keeps_the_size_and_digest_apt_gave(self):
+        # apt has already authenticated the Sources index these come from, and
+        # the mirror is plain HTTP, so dropping them was dropping the only
+        # integrity data in the exchange.
+        dsc, debian = _source_uris('bash', '5.2.37-2', run=self._run(SAMPLE_URIS))
+        self.assertEqual(20, dsc.size)
+        self.assertEqual('c', dsc.sha256)
+        self.assertEqual(50, debian.size)
+        self.assertEqual('b', debian.sha256)
+
+    def test_source_uris_tolerates_a_line_without_integrity_data(self):
+        line = "'http://deb.debian.org/debian/pool/main/b/bash/bash_5.2.37-2.dsc'\n"
+        dsc, _ = _source_uris('bash', '5.2.37-2', run=self._run(line))
+        self.assertIsNotNone(dsc)
+        self.assertIsNone(dsc.size)
+        self.assertIsNone(dsc.sha256)
 
     def test_source_uris_failure(self):
         self.assertEqual((None, None), _source_uris('bash', '5.2.37-2', run=self._run('', returncode=100)))
@@ -174,15 +205,73 @@ class DownloadTestCase(testtools.TestCase):
 
         def fetch(url, dest_path):
             fetched.append(url)
-            open(dest_path, 'w').close()
+            with open(dest_path, 'wb') as handle:
+                handle.write(_BODIES[os.path.basename(url)])
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        ok = _download_source('bash', '5.2.37-2', tmp.name, run=self._run(SAMPLE_URIS), fetch=fetch)
+        ok = _download_source('bash', '5.2.37-2', tmp.name, run=self._run(_VERIFIABLE_URIS), fetch=fetch)
         self.assertTrue(ok)
         # The .dsc and .debian.tar.xz are fetched; the large .orig tarball is skipped.
         self.assertEqual(2, len(fetched))
         self.assertFalse(any('.orig.' in url for url in fetched))
+
+    def test_download_refuses_a_substituted_body(self):
+        def fetch(url, dest_path):
+            with open(dest_path, 'wb') as handle:
+                handle.write(_BODIES[os.path.basename(url)] + b'and a backdoor')
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        error = self.assertRaises(
+            ValueError, _download_source, 'bash', '5.2.37-2', tmp.name,
+            run=self._run(_VERIFIABLE_URIS), fetch=fetch)
+        # Size is what a longer body trips first, and it names the file.
+        self.assertIn('bash_5.2.37-2.dsc', str(error))
+
+    def test_download_refuses_a_same_length_substitution(self):
+        # The interesting case: a body the right length but the wrong content,
+        # which only the digest catches.
+        def fetch(url, dest_path):
+            body = _BODIES[os.path.basename(url)]
+            with open(dest_path, 'wb') as handle:
+                handle.write(b'X' * len(body))
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        error = self.assertRaises(
+            ValueError, _download_source, 'bash', '5.2.37-2', tmp.name,
+            run=self._run(_VERIFIABLE_URIS), fetch=fetch)
+        self.assertIn('sha256', str(error))
+
+    def test_download_refuses_a_wrong_length_body_with_no_digest(self):
+        # Where the size check earns its keep: a mirror or an apt that names a
+        # size but no SHA256. With a digest present the digest subsumes it, so
+        # this is the only shape that distinguishes the two checks.
+        def fetch(url, dest_path):
+            with open(dest_path, 'wb') as handle:
+                handle.write(b'truncated')
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        line = "'http://deb.debian.org/debian/pool/main/b/bash/bash_5.2.37-2.dsc' bash_5.2.37-2.dsc 4096\n"
+        error = self.assertRaises(
+            ValueError, _download_source, 'bash', '5.2.37-2', tmp.name,
+            run=self._run(line), fetch=fetch)
+        self.assertIn('9 bytes, apt said 4096', str(error))
+
+    def test_download_accepts_a_line_without_integrity_data(self):
+        # No digest means no verification, not a refusal: that is where every
+        # download stood before this check, and an unusual mirror stays usable.
+        def fetch(url, dest_path):
+            with open(dest_path, 'wb') as handle:
+                handle.write(b'whatever')
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        line = "'http://deb.debian.org/debian/pool/main/b/bash/bash_5.2.37-2.dsc'\n"
+        self.assertTrue(_download_source('bash', '5.2.37-2', tmp.name,
+                                         run=self._run(line), fetch=fetch))
 
 
 class DebSrcAvailableTestCase(testtools.TestCase):
@@ -327,3 +416,46 @@ class ExtractDescriptionTestCase(testtools.TestCase):
     def test_no_debian_tar_is_none(self):
         from divergulent.sources.apt_patches import _extract_description
         self.assertIsNone(_extract_description(self._dest(with_debian_tar=False), 'openssl'))
+
+
+class VerificationOnTheClientPathTestCase(testtools.TestCase):
+    """A refused download is UNKNOWN to the client, never a traceback.
+
+    A whole-machine ``--classify`` run walks every installed source package, so
+    a single mirror-side mismatch has to degrade to the project's own "we do not
+    know" rather than ending the run.
+    """
+
+    @staticmethod
+    def _run(stdout, returncode=0):
+        def run(args, cwd=None):
+            return subprocess.CompletedProcess(args, returncode, stdout, '')
+        return run
+
+    def test_the_corpus_path_still_raises_so_the_run_records_it(self):
+        # corpus.py's _process wraps the fetch and writes 'fetch-error: ...' into
+        # packages.jsonl, where the stats line counts it as an acquisition
+        # error. That accounting only happens if the mismatch reaches it, so the
+        # curation seam must NOT swallow what details() swallows.
+        def fetch(url, dest_path):
+            with open(dest_path, 'wb') as handle:
+                handle.write(b'substituted')
+
+        def download(source_package, version, dest_dir):
+            return _download_source(source_package, version, dest_dir,
+                                    run=self._run(_VERIFIABLE_URIS), fetch=fetch)
+
+        self.assertRaises(ValueError, fetch_source_details, 'bash', '5.2.37-2', download=download)
+
+    def test_a_mismatched_download_reads_as_unknown(self):
+        def fetch(url, dest_path):
+            with open(dest_path, 'wb') as handle:
+                handle.write(b'substituted')
+
+        def download(source_package, version, dest_dir):
+            return _download_source(source_package, version, dest_dir,
+                                    run=self._run(_VERIFIABLE_URIS), fetch=fetch)
+
+        package = AptSourcePatches(download=download).details('bash', '5.2.37-2')
+        self.assertEqual(DivergenceState.UNKNOWN, package.state)
+        self.assertEqual([], package.patches)

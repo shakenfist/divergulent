@@ -8,6 +8,7 @@ import testtools
 
 from divergulent.classify import corpus
 from divergulent.classify.corpus import build_corpus, body_sha256
+from divergulent.sources.apt_patches import DownloadVerificationError
 
 
 PATCH_A = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n'
@@ -172,6 +173,17 @@ class RetryAndResumeTestCase(testtools.TestCase):
 
         self.assertRaises(
             OSError, corpus._with_retries, always_fails, attempts=3, sleep=lambda _d: None)
+
+    def test_with_retries_does_not_retry_a_digest_mismatch(self):
+        calls = {'n': 0}
+
+        def mismatch():
+            calls['n'] += 1
+            raise DownloadVerificationError('digest mismatch')
+
+        self.assertRaises(
+            DownloadVerificationError, corpus._with_retries, mismatch, attempts=3, sleep=lambda _d: None)
+        self.assertEqual(1, calls['n'])
 
     def test_resume_retries_a_transient_failure(self):
         # First run: the package fetch raises, recorded as a transient failure.
