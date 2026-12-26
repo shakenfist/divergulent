@@ -47,7 +47,8 @@ sources through `cli._concurrent_map` on a thread pool sized by
 a uniquely named temp file so concurrent writers cannot clobber.
 
 The whole-machine divergence overview uses `summary()` — one request per
-source (patch count + state), no patch-body fetches — so a full
+source (patch count, state and the series shape, from the names the same response already
+carries), no patch-body fetches — so a full
 `score`/`divergence` run stays polite. The count is read from the API's
 top-level `count` field, not the rendered `patches` array (which the API
 caps at 60), so heavily-patched packages report their true total. Per-patch classification

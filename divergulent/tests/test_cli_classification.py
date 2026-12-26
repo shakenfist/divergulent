@@ -23,7 +23,7 @@ from divergulent.classify import fingerprint as fingerprint_mod
 from divergulent.dep3 import PatchClass
 from divergulent.inventory import InstalledPackage
 from divergulent.sources.debian_patches import (
-    DivergenceState, PackagePatches, PatchDetail, patch_detail)
+    DivergenceState, DivergenceSummary, PackagePatches, PatchDetail, PatchSeriesShape, patch_detail)
 from divergulent.sources.repology import StalenessResult, StalenessState
 
 
@@ -63,6 +63,12 @@ class FakePatches:
 
     def details(self, name, version):
         return self.package
+
+    def summary(self, name, version):
+        # show takes the series shape from summary(); these tests do not assert it.
+        return DivergenceSummary(
+            name, version, self.package.source_format, len(self.package.patches), self.package.state,
+            PatchSeriesShape.UNKNOWN)
 
 
 class FingerprintJoinTestCase(testtools.TestCase):

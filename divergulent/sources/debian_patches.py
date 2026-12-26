@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import enum
 import urllib.parse
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from divergulent import dep3
 from divergulent.classify import fingerprint
@@ -118,7 +120,7 @@ def is_collapsed_patch(name: str) -> bool:
     return name.rsplit('/', 1)[-1].startswith(COLLAPSED_PATCH_PREFIX)
 
 
-def _series_truncated(names, count) -> bool:
+def _series_truncated(names: Sequence[str], count: int | None) -> bool:
     """Whether ``names`` may be short of the series it was rendered from.
 
     An absent or unusable ``count`` cannot rule truncation out, so a full-looking
@@ -129,15 +131,18 @@ def _series_truncated(names, count) -> bool:
     return len(names) >= SERIES_RENDER_CAP
 
 
-def series_shape(names, count=None) -> PatchSeriesShape:
+def series_shape(names: Sequence[Any], count: int | None = None) -> PatchSeriesShape:
     """Classify a rendered patch series by the generated patches in it.
 
     ``names`` is the series as the patches API rendered it and ``count`` its true
     length. A collapsed patch among the names rendered settles the question
     whether or not the rest of the series was rendered; its absence settles
     nothing unless the whole series was seen, so a partial series with no
-    collapsed patch in it is UNKNOWN and never NO_BLOB.
+    collapsed patch in it is UNKNOWN and never NO_BLOB. A malformed entry (not a
+    string) leaves the series unreadable, so that is UNKNOWN too.
     """
+    if not all(isinstance(name, str) for name in names):
+        return PatchSeriesShape.UNKNOWN
     truncated = _series_truncated(names, count)
     if any(is_collapsed_patch(name) for name in names):
         if len(names) == 1 and not truncated:

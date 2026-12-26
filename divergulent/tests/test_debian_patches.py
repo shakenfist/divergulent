@@ -186,6 +186,10 @@ class SeriesShapeTestCase(testtools.TestCase):
         names = _capped_names(SERIES_RENDER_CAP - 1) + ['debian-changes']
         self.assertEqual(PatchSeriesShape.CARRIES_BLOB, series_shape(names, 148))
 
+    def test_malformed_entry_is_unknown_not_a_crash(self):
+        for names in (['a.patch', None], [{'name': 'x'}], ['debian-changes', 3]):
+            self.assertEqual(PatchSeriesShape.UNKNOWN, series_shape(names, len(names)), names)
+
     def test_absent_count_with_full_looking_list_is_unknown(self):
         self.assertEqual(PatchSeriesShape.UNKNOWN, series_shape(_capped_names()))
 

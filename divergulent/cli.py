@@ -353,7 +353,7 @@ def _mark_opaque(row, shape):
     return row
 
 
-def _package_shape(package, count=None):
+def _package_shape(package, count: int | None = None):
     """The series shape of a ``PackagePatches``; ``count`` as for ``series_shape``.
 
     The ``--classify`` callers pass ``len(patches)`` as the count: the apt adapter
@@ -1268,9 +1268,13 @@ def _show_command(args):
     staleness = RepologySource(http).staleness(source_name, source_version)
     patches = DebianPatchesSource(http)
     package = patches.details(source_name, str(source_version))
+    # The shape comes from summary(), which sees the API's own series length; a
+    # series rendered short of it cannot be told from a clean one by the names
+    # alone. The series response is cached, so this makes no further request.
     summary = DivergenceSummary(
-        source_name, str(source_version), package.source_format, len(package.patches), package.state,
-        _package_shape(package))
+        source_package=source_name, version=str(source_version), source_format=package.source_format,
+        total=len(package.patches), state=package.state,
+        shape=patches.summary(source_name, str(source_version)).shape)
     drift = score.combine(staleness, summary)
 
     # The classification is an optional, locally-stored bundle (pulled via

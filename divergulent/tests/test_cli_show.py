@@ -9,7 +9,9 @@ from divergulent import cli
 from divergulent import debversion
 from divergulent.dep3 import BugRef, PatchClass
 from divergulent.inventory import InstalledPackage
-from divergulent.sources.debian_patches import DivergenceState, PackagePatches, PatchDetail
+from divergulent.sources.debian_patches import (
+    SERIES_RENDER_CAP, DivergenceState, DivergenceSummary, PackagePatches, PatchDetail,
+    PatchSeriesShape, series_shape)
 from divergulent.sources.repology import StalenessResult, StalenessState
 
 
@@ -34,11 +36,23 @@ class FakeRepology:
 
 
 class FakePatches:
-    def __init__(self, package):
+    def __init__(self, package, api_count=None):
         self.package = package
+        self.api_count = api_count
 
     def details(self, name, version):
         return self.package
+
+    def summary(self, name, version):
+        # Mirrors DebianPatchesSource.summary(): the shape sees the API's own count.
+        if self.package.state == DivergenceState.UNKNOWN:
+            shape = PatchSeriesShape.UNKNOWN
+        elif self.package.state == DivergenceState.PATCHED:
+            shape = series_shape([p.name for p in self.package.patches], self.api_count)
+        else:
+            shape = PatchSeriesShape.NO_BLOB
+        return DivergenceSummary(
+            name, version, self.package.source_format, len(self.package.patches), self.package.state, shape)
 
 
 class ResolveTestCase(testtools.TestCase):
@@ -71,6 +85,7 @@ class ShowCommandTestCase(testtools.TestCase):
     def setUp(self):
         super().setUp()
         self.staleness = StalenessResult('bash', debversion.parse('5.2-1'), '5.3', StalenessState.BEHIND)
+        self.api_count = None
         self.package = PackagePatches(
             'bash', '5.2-1', '3.0 (quilt)', DivergenceState.PATCHED,
             [
@@ -81,9 +96,10 @@ class ShowCommandTestCase(testtools.TestCase):
 
     def _run(self, argv):
         out = io.StringIO()
+        fake = FakePatches(self.package, self.api_count)
         with mock.patch('divergulent.cli.inventory.list_installed', return_value=PACKAGES), \
                 mock.patch('divergulent.cli.RepologySource', return_value=FakeRepology(self.staleness)), \
-                mock.patch('divergulent.cli.DebianPatchesSource', return_value=FakePatches(self.package)), \
+                mock.patch('divergulent.cli.DebianPatchesSource', return_value=fake), \
                 contextlib.redirect_stdout(out):
             rc = cli.main(argv)
         return rc, out.getvalue()
@@ -142,9 +158,17 @@ class ShowCommandTestCase(testtools.TestCase):
             self._shape_and_patch_line())
 
     def test_series_at_render_cap_is_unknown_and_unmarked(self):
-        self._set_patches(*['p%d.patch' % i for i in range(60)])
+        self._set_patches(*['p%d.patch' % i for i in range(SERIES_RENDER_CAP)])
         self.assertEqual(
-            ('unknown', '  patches: 60 total (0 Debian-only, 0 forwarded, 60 unknown)'),
+            ('unknown', '  patches: %d total (0 Debian-only, 0 forwarded, %d unknown)' % (
+                SERIES_RENDER_CAP, SERIES_RENDER_CAP)),
+            self._shape_and_patch_line())
+
+    def test_series_rendered_short_of_api_count_below_cap_is_unknown(self):
+        self._set_patches('a.patch', 'b.patch', 'c.patch', 'd.patch')
+        self.api_count = 5
+        self.assertEqual(
+            ('unknown', '  patches: 4 total (0 Debian-only, 0 forwarded, 4 unknown)'),
             self._shape_and_patch_line())
 
     def test_unresolved_package_is_unknown(self):
