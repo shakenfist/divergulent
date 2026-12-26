@@ -411,7 +411,7 @@ def category_chips(counts: dict) -> list[dict]:
 
 
 def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fetch,
-               signer=None, clock=None, port: int = DEFAULT_PORT):
+               signer=None, clock=None, port: int = DEFAULT_PORT, blind: bool = True):
     """Build the Flask app over an open ledger ``conn`` and the corpus/index.
 
     ``fetch``, ``signer`` and ``clock`` are injected exactly as the CLI injects
@@ -425,6 +425,13 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
     ``port`` is the port the caller will bind, and is what the ``Host`` check
     validates against; it defaults to :data:`DEFAULT_PORT` so a test client (which
     sends a port-less ``Host: localhost``) needs no ceremony.
+
+    ``blind`` (the default) withholds everything naming the drafted category until
+    the verdict is recorded: the worklist's draft column, reason column and
+    category chips; the detail page's draft, reasoning and routing reason; and the
+    ``accept`` radio, which arrived ``checked``, making the draft the default
+    answer.  ``accept`` is also dropped from the accepted POST choices, so the
+    blinding cannot be stepped around with a hand-made request.
     """
     from flask import Flask, abort, g, redirect, render_template_string, request, url_for
 
@@ -439,6 +446,10 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
     csrf_token = secrets.token_urlsafe(32)
     app.config[CSRF_CONFIG_KEY] = csrf_token
     app.jinja_env.globals[CSRF_FIELD] = csrf_token
+    # A Jinja global, not a per-render argument: every template that could name the
+    # drafted category has to honour it, and a render that forgot to pass it would
+    # silently un-blind the page.
+    app.jinja_env.globals['blind'] = blind
 
     @app.before_request
     def _guard():
@@ -493,7 +504,11 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
     ledger_mod.ensure_note_table(conn)
     clock = clock or review_mod._cli_now
     categories = review_mod._assignable_categories()
-    valid_choices = set(categories) | {review_mod.CHOICE_ACCEPT, review_mod.CHOICE_DEFER}
+    valid_choices = set(categories) | {review_mod.CHOICE_DEFER}
+    if not blind:
+        valid_choices.add(review_mod.CHOICE_ACCEPT)
+    methodology = (review_mod.METHODOLOGY_BLIND if blind
+                   else review_mod.METHODOLOGY_ANCHORED)
 
     def _pending_item(fingerprint: str):
         """The pending queue row for ``fingerprint``, or ``None`` if not queued."""
@@ -581,7 +596,10 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
                 return redirect(url_for('review', fingerprint=resolved))
             return render_template_string(SEARCH_TEMPLATE, query=query, matches=matches), 404
 
-        category = request.args.get('category', '').strip() or None
+        # Blind: the draft-category filter is ignored, not merely unlinked.  Seeing
+        # WHICH items a '?category=security' worklist returns reveals their drafts
+        # just as plainly as a column would, and a bookmarked URL outlives the chips.
+        category = None if blind else (request.args.get('category', '').strip() or None)
         if category:
             items = ledger_mod.pending_review_items_in_category(conn, category)
         else:
@@ -723,7 +741,8 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
                 categories=categories,
                 notes=ledger_mod.notes_for(conn, resolved), can_note=True,
                 package_lines=review_mod._format_package_lines(context),
-                error='pick a verdict: accept the draft, a category, or defer',
+                error=('pick a verdict: a category, or defer' if blind
+                       else 'pick a verdict: accept the draft, a category, or defer'),
                 **_diff_render_args(context)), 400
 
         # Capture the clock ONCE, server-side, so the signed record and the
@@ -731,7 +750,8 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
         now = clock()
         try:
             outcome = review_mod.record_review_verdict(
-                conn, item, context, choice, signer=signer, now=now)
+                conn, item, context, choice, signer=signer, now=now,
+                methodology=methodology)
         except Exception as exc:  # noqa: BLE001 -- a signing/auth failure is a page, not a 500
             # Tell the reviewer it failed only if it REALLY did not land.  Signing
             # happens before any write, so a signer failure never reached the
@@ -751,6 +771,16 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
             # CLI's post-review rebuild.
             verdict_mod.rebuild_current_verdict(conn)
             ledger_mod.resolve_settled_review_items(conn, now=now)
+        if blind and outcome.recorded:
+            # The reveal the CLI prints, as a page.  Rendered from the context and
+            # outcome already in hand -- no second lookup, no stashed state, and no
+            # cookie: this app has no secret_key on purpose.  A refresh re-POSTs,
+            # which _pending_item makes idempotent by redirecting to the worklist.
+            return render_template_string(
+                REVEAL_TEMPLATE, ctx=context, outcome=outcome,
+                agrees=context.draft_category == outcome.category,
+                claim_differs=bool(context.claim_category)
+                and context.claim_category != outcome.category)
         return redirect(url_for('index'))
 
     @app.route('/audit')
@@ -879,6 +909,12 @@ def main(argv=None) -> int:
                         help='path to fingerprints.sqlite (default: <corpus>/fingerprints.sqlite)')
     parser.add_argument('--host', default='127.0.0.1',
                         help='loopback host to bind (default: 127.0.0.1)')
+    parser.add_argument(
+        '--anchored', action='store_true',
+        help='show the LLM draft (and pre-select "accept") BEFORE you answer, the '
+             'pre-2026-12 behaviour. Faster, but it measures your agreement with the '
+             'draft rather than your reading of the diff; each verdict records that '
+             'it was anchored.')
     parser.add_argument('--port', type=int, default=DEFAULT_PORT,
                         help='port to bind (default: %d)' % DEFAULT_PORT)
     args = parser.parse_args(argv)
@@ -890,9 +926,12 @@ def main(argv=None) -> int:
 
     index_path = args.index or os.path.join(args.corpus_dir, 'fingerprints.sqlite')
     conn = ledger_mod.open_ledger(args.ledger)
+    if not args.anchored:
+        review_mod.note_blind_cutover(conn, now=review_mod._cli_now())
     fetch = review_mod._real_fetch()
     app = create_app(conn, args.corpus_dir, index_path, fetch=fetch,
-                     signer=_lazy_sigstore_signer(), port=args.port)
+                     signer=_lazy_sigstore_signer(), port=args.port,
+                     blind=not args.anchored)
 
     print('divergulent review UI on http://%s:%d/' % (host, args.port))
     # Single connection, single user: serve requests serially so the injected
@@ -1027,11 +1066,11 @@ WORKLIST_TEMPLATE = _HEAD.replace('{{ title }}', 'worklist') + '''
 <p>
   <a class="chip {{ 'on' if not category }}"
      href="/{{ '?package=' + package if package }}">all</a>
-  {% for cat in categories %}
+  {% if not blind %}{% for cat in categories %}
     <a class="chip {{ 'on' if category == cat.name }}{{ ' empty' if cat.count == 0 }}"
        href="/?category={{ cat.name | urlencode }}{{ '&package=' + package if package }}"
        >{{ cat.name }} <span class="muted">({{ cat.count }})</span></a>
-  {% endfor %}
+  {% endfor %}{% endif %}
 </p>
 {% if reviewabilities or reviewability %}
 <p>
@@ -1072,14 +1111,15 @@ document.addEventListener('keydown', function(e) {
 });
 </script>
 <table>
-  <tr><th>risk</th><th>reach</th><th>draft</th><th>size</th><th>pkgs</th><th>fingerprint</th><th>reason</th></tr>
+  <tr><th>risk</th><th>reach</th>{% if not blind %}<th>draft</th>{% endif %}<th>size</th>
+      <th>pkgs</th><th>fingerprint</th>{% if not blind %}<th>reason</th>{% endif %}</tr>
   {% for row in rows %}
   <tr>
     <td>{% if row.risk %}<span class="risk {{ row.risk }}">{{ row.risk }}</span>{% else %}
         <span class="muted">-</span>{% endif %}</td>
     <td>{% if row.reach %}<span class="reach {{ row.reach }}">{{ row.reach }}</span>{% else %}
         <span class="muted">-</span>{% endif %}</td>
-    <td>{{ row.draft_category or '-' }}</td>
+    {% if not blind %}<td>{{ row.draft_category or '-' }}</td>{% endif %}
     <td>{% if row.reviewability %}<span class="rev {{ row.reviewability }}"
         >{{ row.reviewability }}</span>{% endif %}{% if row.generated %}
         <span class="gen"
@@ -1091,7 +1131,7 @@ document.addEventListener('keydown', function(e) {
               title="injection-suspect ({{ row.injection }}); not sent to the LLM">&#9888;</span>{% endif %}{%
         if row.notes %}
         <span class="note-badge" title="{{ row.notes }} note(s)">&#128221;{{ row.notes }}</span>{% endif %}</td>
-    <td class="muted">{{ row.reason or '' }}</td>
+    {% if not blind %}<td class="muted">{{ row.reason or '' }}</td>{% endif %}
   </tr>
   {% endfor %}
 </table>
@@ -1127,8 +1167,11 @@ than a line-by-line read.</p>
 {% endif %}
 <div class="meta-block">
   {% for line in package_lines %}<div>{{ line }}</div>{% endfor %}
-  {% if ctx.reason %}<div>routed to review because: {{ ctx.reason }}</div>{% endif %}
-  {% if ctx.draft_category %}
+  {% if blind %}<div class="muted">routed to review by the LLM tier; the reason and the
+    draft are withheld until you record a verdict</div>
+  {% elif ctx.reason %}<div>routed to review because: {{ ctx.reason }}</div>{% endif %}
+  {% if blind %}
+  {% elif ctx.draft_category %}
     <div>LLM draft: <b>{{ ctx.draft_category }}</b> (confidence {{ ctx.draft_confidence }})</div>
     {% if ctx.draft_reasoning %}<div class="muted">LLM reasoning: {{ ctx.draft_reasoning }}</div>{% endif %}
   {% else %}
@@ -1143,6 +1186,13 @@ than a line-by-line read.</p>
     {% endif %}
   {% endif %}
 </div>
+{% if blind %}
+<div class="claim-block">
+  <div class="muted">The author's DEP-3 claim is withheld until you record a verdict,
+  along with the draft: a claim/content mismatch is a third of this queue, so the
+  header is an anchor exactly where it matters most. Judge the diff.</div>
+</div>
+{% else %}
 <div class="claim-block">
   <div class="muted">What the author claims (unverified -- read it against the diff):</div>
   {% if ctx.claim_description %}
@@ -1166,6 +1216,7 @@ than a line-by-line read.</p>
     {% if ctx.claim_cves %}&middot; CVEs: {{ ctx.claim_cves | join(', ') }}{% endif %}
   </div>
 </div>
+{% endif %}
 {% if can_requeue %}
 <form method="post" action="/requeue/{{ ctx.fingerprint }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -1180,7 +1231,7 @@ than a line-by-line read.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <fieldset class="verdict">
     {% set ns = namespace(n=0) %}
-    {% if ctx.draft_category %}{% set ns.n = ns.n + 1 %}
+    {% if not blind and ctx.draft_category %}{% set ns.n = ns.n + 1 %}
       <label><span class="key">{{ ns.n }}</span>
         <input type="radio" name="choice" value="accept" checked>
         accept the draft (<b>{{ ctx.draft_category }}</b>)</label>
@@ -1195,7 +1246,8 @@ than a line-by-line read.</p>
   </fieldset>
   <button type="submit">Record verdict &amp; sign</button>
   <p class="muted">keys: <span class="key">1</span>-<span class="key">9</span> pick &middot;
-    <span class="key">a</span> accept &middot; <span class="key">d</span> defer &middot;
+    {% if not blind %}<span class="key">a</span> accept &middot; {% endif %}
+    <span class="key">d</span> defer &middot;
     <span class="key">Enter</span> submit</p>
 </form>
 <script>
@@ -1422,6 +1474,35 @@ NO_PATCH_TEMPLATE = _HEAD.replace('{{ title }}', 'no patch') + '''
 <h1>Nothing to show for <span class="mono">{{ fingerprint[:16] }}</span></h1>
 <p class="muted">This fingerprint has no representative patch in the index, so there
 is no diff to review.</p>
+''' + _FOOT
+
+
+REVEAL_TEMPLATE = _HEAD.replace('{{ title }}', 'recorded') + '''{#
+  What a blind review withheld, shown once the verdict is signed and in.  The
+  agreement is the interesting part of the exercise and the reviewer has earned
+  it; it simply could not be on the page while they were deciding.
+#}
+<h1>Recorded: <b>{{ outcome.category }}</b>
+  <span class="mono">{{ ctx.fingerprint[:16] }}</span></h1>
+<div class="claim-block">
+  {% if ctx.draft_category %}
+    <div>LLM draft was <b>{{ ctx.draft_category }}</b>
+      (confidence {{ ctx.draft_confidence }}) &mdash;
+      {% if agrees %}agrees with you{% else %}differs{% endif %}</div>
+    {% if ctx.draft_reasoning %}
+      <div class="claim-desc">LLM reasoning: {{ ctx.draft_reasoning }}</div>
+    {% endif %}
+  {% else %}
+    <div class="muted">No LLM draft existed for this fingerprint.</div>
+  {% endif %}
+  <div>author claimed <b>{{ ctx.claim_category }}</b>
+    {% if claim_differs %}&mdash; differs from your verdict{% endif %}</div>
+  {% if ctx.claim_description %}
+    <div class="claim-desc">{{ ctx.claim_description }}</div>
+  {% endif %}
+  {% if ctx.reason %}<div class="muted">routed to review because: {{ ctx.reason }}</div>{% endif %}
+</div>
+<p><a href="/">next patch &rarr;</a></p>
 ''' + _FOOT
 
 
