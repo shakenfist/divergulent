@@ -1,0 +1,18 @@
+{
+  "capture": {
+    "commit": "bf95562ff2b6a5e6b1be857ba50e15d80deef66b",
+    "commit_note": "the commit that added this file to the capture; the capture repository continues to gain commits, and the file is unchanged by them",
+    "path": "incidents/2026-12-anacron-backdoor/snapshot/src/2.3-48/anacron_2.3-48.dsc",
+    "repository": "divergulent-incidents (private repository)"
+  },
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "source_file": "anacron_2.3-48.dsc",
+    "source_file_sha1": "0ed2879d3c1eccfe822a76182589a99f8e53284d",
+    "url": "https://snapshot.debian.org/package/anacron/2.3-48/"
+  },
+  "sha256": "4ab11341d104fdfb57420e4129c17c9a13c96a1ed7bea7b9e0c24c0ad990b178",
+  "size_bytes": 1826,
+  "source_package": "anacron",
+  "version": "2.3-48"
+}
