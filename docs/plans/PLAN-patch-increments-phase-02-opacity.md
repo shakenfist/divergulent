@@ -316,10 +316,12 @@ CI links and results, and the date with its timezone.
   (`divergulent/cli.py:1231`) and `PackagePatches` carries no series count.
   This is 2d's to fix and is recorded here because the gap is invisible from
   2a's own diff: the field is populated correctly everywhere `summary()` is
-  the source. Calling `series_shape()` with no count is the honest fix rather
-  than plumbing a count through, since an absent count already means "treat a
-  full-looking list as partial", so a package at or above the render cap reads
-  `unknown` instead of a negative nobody could have established.
+  the source. 2d called `series_shape()` with no count, which reads a
+  full-looking list as partial and so returns `unknown` at or above the render
+  cap. The review found that insufficient: a series rendered short of its count
+  **below** the cap still read as clean. Commit `2e0ce44` replaced it with
+  `summary()`, which sees the API's own count and hits the cached series
+  response, so `show` now answers from the same source as every other caller.
 
 - Step 2d amended decision 8 and done-criterion 6 at source, both corrected
   above. The common cause is worth stating once: the field is new, so no
@@ -354,7 +356,8 @@ CI links and results, and the date with its timezone.
 - Implemented 2026-12-26 (+1100), all six steps in order, each one sub-agent at
   the row's model and effort, reviewed and committed from the management
   session. `tox -epy3` went from 1,389 passing on `develop` to **1,433 passing,
-  1 skipped, 0 failed**; the skip predates this phase. `pre-commit run
+  1 skipped, 0 failed** at the push, and to **1,440 passing** by the merge after
+  three review rounds added tests; the skip predates this phase. `pre-commit run
   --all-files` reports no failures on all seven hooks.
 
 - Two figures in decision 6 were miscounted when this plan was written and were

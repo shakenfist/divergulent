@@ -282,7 +282,7 @@ independent of this plan.
 | Phase | Plan | Outcome | Status | Merged |
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
-| 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | | In progress | |
+| 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
 | 3. Increment reconstruction | | | Not started | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
 | 5. Baseline & anomaly observation | | | Not started | |
@@ -393,6 +393,15 @@ independent of this plan.
   published artefacts; and either make the "1.5% of 7,876 single-patch
   packages" figure reproducible from committed evidence or state where the
   denominator comes from. None blocks a later phase.
+- `show` and `score` disagree about a package's drift score once its series
+  exceeds the patches API's 60-entry render cap, because `_show_command`
+  counts the rendered list while every other caller reads the API's own
+  `count`. Found while planning phase 3, correctly declined by phase 2 as
+  pre-existing, and **filed as issue #179** rather than carried here as prose.
+- Have `verify.py` spot-check the patch-series shape alongside the counts it
+  already checks. Declined twice during phase 2 as a new verification surface
+  rather than a defect, and recorded here because it was otherwise left in the
+  pull request thread alone.
 - Share a provenance loader once a second fixture needs one. Phase 1 declined
   this deliberately, on the grounds that one caller is not a pattern.
 
