@@ -409,10 +409,15 @@ Each item is falsifiable and the management session runs it.
 - **Two refinements to decisions 5, 6 and 8, found by reading the recorded
   `srcfiles` responses rather than by planning.** That index declares every
   file's name and size before anything is downloaded, so the size bound applies
-  *before the fetch* and not only before extraction, and the orig's identity is
-  the SHA-1 snapshot already reports, so deduplicating an orig across uploads
-  and detecting a moved one cost no download at all. Both are implemented in
-  3b. The `.dsc` is still fetched, because `dpkg-source` needs the file.
+  *before the fetch* and not only before extraction, and the SHA-1 snapshot
+  already reports identifies a file well enough to store each orig once however
+  many uploads share it. Both are implemented in 3b. **Corrected after 3e:**
+  this note also said a moved orig is detected by that SHA-1. It is not. The
+  comparison reads the checksums the two `.dsc` files record, because that is
+  what names the orig an upload declares rather than what the archive happens
+  to hold. The `.dsc` is fetched regardless, since `dpkg-source` needs it, so
+  the comparison still costs no download of its own -- but the mechanism is
+  the `.dsc`, not the index.
 
 - **Step 3b changed `divergulent/http.py`, which is outside this phase's stated
   surface.** `_fetch` caught `URLError`, `TimeoutError` and `OSError`, so a
@@ -444,6 +449,50 @@ Each item is falsifiable and the management session runs it.
   its row did not ask for: the sdist test imports both, and `setuptools_scm`'s
   file finder is what decides an sdist's contents. Neither is a runtime
   dependency, so decision 10 stands.
+
+- **A bounded live trial was run before 3f, and found two defects the offline
+  proof could not.** 2026-12-26, AEDT. The anacron fixtures are all
+  `3.0 (quilt)` with modern checksums, so neither defect was reachable from
+  them.
+
+  The first: the orig comparison read only `Checksums-Sha256`, which uploads
+  made before the archive began recording it do not carry. Two such uploads
+  listed no orig at all, compared as equal, and were diffed as though
+  consecutive -- `adolc 1.8.7-11 -> 1.10.1-1` was recorded as a 144,154-line
+  increment across two different upstream releases. Fixed in `4db4126`.
+
+  **That commit's message attributes the missing field to `Format: 1.0`, which
+  is wrong, and this note is the correction.** Of 88 format-1.0 `.dsc` files
+  fetched, 53 do carry `Checksums-Sha256`, and 15 further files carry no
+  `Format:` field at all. The discriminator is the upload's age, not its source
+  format. The commit was already pushed when this was established, so the
+  record is corrected here rather than by rewriting a branch that is backed up
+  on the remote.
+
+  The second, found by the 3g agent while documenting the first: reading the
+  strongest field each upload offers compares an MD5 against a SHA-256 for any
+  pair straddling the change, so an orig that never moved reads as moved.
+  Measured against 495 live rows, six were false `orig-changed` -- one per
+  package, every one a revision-only bump where the orig demonstrably did not
+  change, which is the pair this store most wants to measure. The comparison
+  now reads every checksum field and compares on the strongest algorithm both
+  uploads record, failing closed when there is none.
+
+- **Verification for 3g and for both fixes was deferred to the management
+  session**, against the usual rule that each step runs its own checks. A
+  thirteen-hour crawl was running under the worktree's `.tox/py3` interpreter,
+  and `tox`, `pre-commit`, `stestr` and `pip` all rewrite it. The agents were
+  told not to run them; the published table, the fail-closed paths and all six
+  corrected pairs were re-verified here with the system interpreter, and the
+  full suite and hooks run once the crawl has finished.
+
+- **The crawl's rows written before the second fix need repair, and the repair
+  costs no network.** Fetching and measuring are separate in the store: files
+  are content-addressed and kept, and the index responses are cached for 24
+  hours and 30 days. So the affected rows are deleted and re-measured from what
+  is already on disk. They are identifiable without guesswork -- an
+  `orig-changed` row whose two sides name the same file with digests of
+  different lengths.
 
 ## Back brief
 
