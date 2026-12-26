@@ -24,7 +24,7 @@ from divergulent.classify import workspace
 # resolved paths into that main's argv (everything the operator typed after the
 # verb is appended verbatim as ``rest``).
 _FORWARDING_VERBS = ('record', 'triage', 'risk', 'review', 'requeue', 'history', 'web',
-                     'report', 'export', 'bundle')
+                     'report', 'export', 'bundle', 'reroute')
 
 # Verbs that forward but operate on the CORPUS only (no ledger needed) -- e.g.
 # pulling a popcon snapshot for the reach axis, which writes corpus/popcon.sqlite,
@@ -206,6 +206,12 @@ def _forward(verb: str, ws: workspace.Workspace, rest: list[str]) -> int:
     if verb == 'triage':
         from divergulent.classify import triage
         return triage.main([ledger, corpus, *rest])
+    if verb == 'reroute':
+        # Re-parse stored LLM responses with the current parser and re-route what
+        # changes. No model calls: a repair pass for responses the old truncating
+        # parser dropped, which recorded agreements as refusals.
+        from divergulent.classify import reroute
+        return reroute.main([ledger, corpus, *rest])
     if verb == 'risk':
         from divergulent.classify import risk
         return risk.main([ledger, corpus, *rest])
