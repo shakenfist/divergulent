@@ -29,7 +29,7 @@ _FORWARDING_VERBS = ('record', 'triage', 'risk', 'review', 'requeue', 'history',
 # Verbs that forward but operate on the CORPUS only (no ledger needed) -- e.g.
 # pulling a popcon snapshot for the reach axis, which writes corpus/popcon.sqlite,
 # or the Security Tracker / BTS snapshots for the external cross-reference.
-_CORPUS_VERBS = ('popcon', 'security-tracker', 'bts')
+_CORPUS_VERBS = ('popcon', 'security-tracker', 'bts', 'corpus')
 
 # Verbs that CREATE the ledger, so must not require one to already exist -- e.g.
 # rebuilding it from a committed JSONL export on a fresh CI checkout.
@@ -84,6 +84,38 @@ def _cache_report(*, now=None) -> tuple[str, bool]:
         return ('cache: %s bundle (%s)%s' % (release, age_str, flag), stale)
     except Exception as exc:  # noqa: BLE001 -- best-effort; never break a command
         return ('cache: (unavailable: %s)' % exc, False)
+
+
+def _corpus_report(corpus_dir: str, *, coverage=None) -> tuple[str, int]:
+    """A one-line corpus-coverage summary and the uncrawled count; best-effort.
+
+    Corpus growth is the only input refresh that is not a snapshot pull, and it was
+    the only one with nothing on this screen: intake sat frozen for six months
+    while every other input kept reporting itself.  Every input must now say how
+    stale it is here, so a stall is visible without being looked for.
+    """
+    try:
+        from divergulent import bundle, cli as client_cli
+        from divergulent.cache import default_cache_dir
+        from pathlib import Path
+
+        if coverage is None:
+            from divergulent.classify.corpus import coverage as coverage_fn
+            coverage = coverage_fn
+        release = client_cli._detect_release()
+        if not release:
+            return ('corpus: (Debian release not detected)', 0)
+        path = bundle.stored_path(default_cache_dir(), release)
+        if not Path(path).exists():
+            return ('corpus: (no bundle stored for %s -- pull the cache first)' % release, 0)
+        cov = coverage(path, corpus_dir)
+        if cov.complete:
+            return ('corpus: %d/%d patched packages crawled' % (cov.crawled, cov.total), 0)
+        return ('corpus: %d/%d patched packages crawled  \u26a0 %d NOT CRAWLED -- run '
+                '`divergulent-classify corpus`' % (cov.crawled, cov.total, cov.missing),
+                cov.missing)
+    except Exception as exc:  # noqa: BLE001 -- best-effort; never break a command
+        return ('corpus: (unavailable: %s)' % exc, 0)
 
 
 def _record_due_reasons(conn, verdicts) -> list[str]:
@@ -153,6 +185,12 @@ def _status(ws: workspace.Workspace) -> int:
             print('  - %s' % reason)
         print('  run: divergulent-classify record')
     print(_cache_report()[0])
+    corpus_line, uncrawled = _corpus_report(str(ws.corpus_dir))
+    print(corpus_line)
+    if uncrawled:
+        # The same cue as a due `record`: an input is behind, and the queue cannot
+        # reflect patches that were never fetched.
+        print('  a corpus crawl is due; new patches cannot be triaged until it runs')
     return 0
 
 
@@ -197,6 +235,28 @@ def _forward(verb: str, ws: workspace.Workspace, rest: list[str]) -> int:
         # Corpus-only: no ledger required.
         from divergulent.classify import security_tracker
         return security_tracker.main([corpus, *rest])
+    if verb == 'corpus':
+        # Crawl the published bundle's patched packages into corpus/ (resumable:
+        # already-crawled pairs are skipped, so this is the routine intake step and
+        # not a rebuild). The bundle path is DISCOVERED from the pulled cache, like
+        # every other input, so the operator types no paths; an explicit path still
+        # wins for a one-off crawl of a bundle that is not the stored one.
+        from divergulent.classify import corpus as corpus_mod
+        if rest and not rest[0].startswith('-'):
+            return corpus_mod.main([rest[0], corpus, *rest[1:]])
+        from divergulent import bundle, cli as client_cli
+        from divergulent.cache import default_cache_dir
+        release = client_cli._detect_release()
+        if not release:
+            print('error: Debian release not detected; pass a bundle path explicitly.',
+                  file=sys.stderr)
+            return 2
+        stored = bundle.stored_path(default_cache_dir(), release)
+        if not os.path.exists(stored):
+            print('error: no bundle stored for %s -- run `divergulent cache pull` first.'
+                  % release, file=sys.stderr)
+            return 2
+        return corpus_mod.main([stored, corpus, *rest])
     if verb == 'bts':
         # Pull + pin a Debian BTS bug-index snapshot into corpus/bts.sqlite (the
         # external bug cross-reference input). Corpus-only: no ledger required.

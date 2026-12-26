@@ -13,6 +13,7 @@ from unittest import mock
 import testtools
 
 from divergulent.classify import cli, workspace
+from divergulent.classify import corpus as corpus_mod
 
 
 class DispatcherFixture:
@@ -259,3 +260,80 @@ class CacheAgeTestCase(testtools.TestCase):
         self.assertEqual(30, cli._age_days('2026-05-27T00:00:00Z', now=now))
         self.assertIsNone(cli._age_days('not a timestamp', now=now))
         self.assertGreater(cli._age_days('2026-05-01T00:00:00Z', now=now), cli.CACHE_STALE_DAYS)
+
+
+class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
+    """``corpus`` is a verb like every other input refresh.
+
+    It was reachable only as ``python -m divergulent.classify.corpus``, which is
+    why intake stopped without anyone noticing: every other input is a verb that
+    ~/bin/divergulent-review calls, so only this one could fall out of the loop.
+    """
+
+    def test_the_verb_is_offered(self):
+        self.assertIn('corpus', cli._ALL_VERBS)
+        self.assertIn('corpus', cli._CORPUS_VERBS)
+
+    def test_it_needs_no_ledger(self):
+        # Corpus-only, like popcon: a fresh root must be able to crawl.
+        self.assertNotIn('corpus', cli._NEEDS_LEDGER)
+
+    def test_it_discovers_the_stored_bundle_and_passes_the_corpus_dir(self):
+        ws = self._root()
+        stored = os.path.join(str(ws.cache_dir), 'bundle.json.gz')
+        with open(stored, 'w', encoding='utf-8') as handle:
+            handle.write('x')
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.bundle.stored_path', return_value=stored), \
+                mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
+            rc, _ = self._run(['--data', str(ws.root), 'corpus', '--max-workers', '4'])
+        self.assertEqual(0, rc)
+        m.assert_called_once_with([stored, str(ws.corpus_dir), '--max-workers', '4'])
+
+    def test_an_explicit_bundle_path_wins(self):
+        ws = self._root()
+        with mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
+            self._run(['--data', str(ws.root), 'corpus', '/tmp/other.json.gz', '--quiet'])
+        m.assert_called_once_with(['/tmp/other.json.gz', str(ws.corpus_dir), '--quiet'])
+
+    def test_a_missing_bundle_is_an_error_not_a_crawl(self):
+        ws = self._root()
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.bundle.stored_path',
+                           return_value=os.path.join(str(ws.cache_dir), 'absent.gz')), \
+                mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
+            rc, out = self._run(['--data', str(ws.root), 'corpus'])
+        self.assertEqual(2, rc)
+        self.assertIn('no bundle stored', out)
+        m.assert_not_called()
+
+
+class CorpusReportTestCase(testtools.TestCase):
+    """The status line that would have shown the stall."""
+
+    def _report(self, total, crawled):
+        cov = corpus_mod.CorpusCoverage(total=total, crawled=crawled)
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.bundle.stored_path', return_value=__file__):
+            return cli._corpus_report('/nonexistent-corpus', coverage=lambda *a: cov)
+
+    def test_a_shortfall_is_named_with_the_remedy(self):
+        line, uncrawled = self._report(18854, 18493)
+        self.assertEqual(361, uncrawled)
+        self.assertIn('361 NOT CRAWLED', line)
+        self.assertIn('divergulent-classify corpus', line)
+
+    def test_a_complete_corpus_reports_quietly(self):
+        line, uncrawled = self._report(18854, 18854)
+        self.assertEqual(0, uncrawled)
+        self.assertNotIn('NOT CRAWLED', line)
+
+    def test_it_never_raises(self):
+        # Best-effort: status must not die because an input could not be inspected.
+        def boom(*_args):
+            raise RuntimeError('bundle unreadable')
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.bundle.stored_path', return_value=__file__):
+            line, uncrawled = cli._corpus_report('/x', coverage=boom)
+        self.assertIn('unavailable', line)
+        self.assertEqual(0, uncrawled)

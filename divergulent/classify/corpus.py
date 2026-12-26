@@ -77,6 +77,41 @@ class CorpusStats:
     distinct_bodies: int = 0
 
 
+@dataclass(frozen=True)
+class CorpusCoverage:
+    """How much of a bundle's patched worklist the corpus has actually crawled.
+
+    ``crawled`` counts only pairs the CURRENT bundle still asks for: the manifest
+    is append-only and keeps pairs from older bundles, so counting its rows would
+    report coverage above 100% and hide a shortfall behind retired versions.
+    """
+
+    total: int
+    crawled: int
+
+    @property
+    def missing(self) -> int:
+        return self.total - self.crawled
+
+    @property
+    def complete(self) -> bool:
+        return self.missing <= 0
+
+
+def coverage(bundle_path: str, corpus_dir: str) -> CorpusCoverage:
+    """Compare a published bundle's patched worklist against the crawled corpus.
+
+    The cheap half of :func:`build_corpus` -- reads the bundle and the manifest and
+    fetches nothing -- so the status screen can report corpus staleness on every
+    run.  Corpus growth is the one input refresh that is not a snapshot pull, which
+    is exactly why it went unnoticed when it stopped.
+    """
+    from divergulent import bundle as bundle_module
+    worklist = set(_worklist_from_bundle(bundle_module.load(bundle_path)))
+    done = _read_done(corpus_dir)
+    return CorpusCoverage(total=len(worklist), crawled=len(worklist & done))
+
+
 def _is_transient_failure(error: "str | None") -> bool:
     """True if a package-row error is a transient fetch failure (retryable)."""
     error = error or ''
