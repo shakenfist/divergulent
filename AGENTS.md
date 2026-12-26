@@ -46,7 +46,9 @@ sources through `cli._concurrent_map` on a thread pool sized by
 `--workers` (default 8); `--workers 1` is serial. `Cache.set` writes via
 a uniquely named temp file so concurrent writers cannot clobber.
 
-The one sanctioned exception is `classify/fetch.py`: the curation snapshot
+The exceptions are curation-side: `sources/apt_patches.py` fetches apt mirror
+files with raw `http.client` (uncapped, but verified against the size and SHA256
+from the authenticated `Sources` index), and `classify/fetch.py`: the curation snapshot
 pullers fetch one-shot multi-megabyte artifacts that must not enter the
 response cache, so they use raw urllib behind a byte ceiling, a separate
 decompression ceiling and a scheme allowlist. Any new raw-urllib use needs

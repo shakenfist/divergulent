@@ -1494,3 +1494,21 @@ class PackageDescriptionTestCase(testtools.TestCase):
     def test_missing_package_table_is_none(self):
         path = self._index([], with_table=False)
         self.assertIsNone(review._package_description(path, 'rman'))
+
+
+class FingerprintsForPackageEscapeTestCase(testtools.TestCase):
+    """A ``%`` or ``_`` in the reviewer's query matches itself, not everything."""
+
+    def test_wildcards_are_literal(self):
+        import os
+        import sqlite3
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), 'index.sqlite')
+        conn = sqlite3.connect(path)
+        conn.execute('CREATE TABLE patch (fingerprint TEXT, source_package TEXT)')
+        conn.execute("INSERT INTO patch VALUES ('f1', 'llvm-toolchain')")
+        conn.commit()
+        conn.close()
+        self.assertEqual({'f1'}, review.fingerprints_for_package(path, 'llvm'))
+        self.assertEqual(set(), review.fingerprints_for_package(path, '%'))
+        self.assertEqual(set(), review.fingerprints_for_package(path, 'l_vm'))

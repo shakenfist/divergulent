@@ -44,7 +44,8 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from divergulent.sources.apt_patches import deb_src_available, fetch_source_details
+from divergulent.sources.apt_patches import (
+    DownloadVerificationError, deb_src_available, fetch_source_details)
 
 # Errors that are TRANSIENT (a network/DNS blip or an unresolved download), not
 # a terminal outcome. A package recorded with one of these is retried on resume
@@ -94,6 +95,8 @@ def _with_retries(call: Callable[[], FetchResult], *, attempts: int = 3,
     for attempt in range(1, attempts + 1):
         try:
             return call()
+        except DownloadVerificationError:
+            raise  # deterministic: a mismatching mirror will mismatch again
         except Exception:  # noqa: BLE001 -- retry any transient failure, re-raise on the last attempt
             if attempt == attempts:
                 raise

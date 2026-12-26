@@ -1160,7 +1160,7 @@ than a line-by-line read.</p>
          autoescaping stops a breakout, but only the visible target stops a
          reviewer being told the wrong destination. #}
       {% for b in ctx.claim_bugs %}{%
-        if b.ref.startswith('http') %}{{ b.tracker }}:<a href="{{ b.ref }}">{{ b.ref }}</a>{%
+        if b.ref.startswith(('http://', 'https://')) %}{{ b.tracker }}:<a href="{{ b.ref }}">{{ b.ref }}</a>{%
         else %}{{ b.tracker }}:{{ b.ref }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
     {% endif %}
     {% if ctx.claim_cves %}&middot; CVEs: {{ ctx.claim_cves | join(', ') }}{% endif %}

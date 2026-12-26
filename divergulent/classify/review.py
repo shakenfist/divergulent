@@ -1066,14 +1066,15 @@ def fingerprints_for_package(index_path: str, query: str) -> set[str]:
     Case-insensitive substring match on the source-package name, so ``llvm`` finds
     every ``llvm-toolchain-*`` package's patches -- the package counterpart to the
     fingerprint cherry-pick, for hunting a theory across a package or a family.
-    Debian source-package names cannot contain SQL ``LIKE`` wildcards, so the
-    query is used directly.  Returns an empty set when nothing matches.
+    The query is escaped, so a ``%`` or ``_`` typed by the reviewer matches
+    itself rather than acting as a wildcard.  Returns an empty set when nothing
+    matches.
     """
     connection = sqlite3.connect(index_path)
     try:
         rows = connection.execute(
-            'SELECT DISTINCT fingerprint FROM patch WHERE source_package LIKE ?',
-            ('%' + query + '%',)).fetchall()
+            "SELECT DISTINCT fingerprint FROM patch WHERE source_package LIKE ? ESCAPE '\\'",
+            ('%' + _escape_like(query) + '%',)).fetchall()
     finally:
         connection.close()
     return {row[0] for row in rows}
