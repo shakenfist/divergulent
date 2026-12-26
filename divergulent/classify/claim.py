@@ -37,8 +37,9 @@ CLAIM_RULE_VERSION = 1
 # cap, so a header could declare arbitrarily many arbitrarily long "CVEs" -- each
 # of which verify_cve then queries and whose ids are joined into a stored
 # contradiction reason. NIST ids are four digits and a sequence number; ten
-# digits is already far past anything issued.
-_CVE_RE = re.compile(r'CVE-\d{4}-\d{4,10}', re.IGNORECASE)
+# digits is already far past anything issued. The trailing lookahead rejects an
+# over-long run outright rather than clipping it into a plausible id.
+_CVE_RE = re.compile(r'CVE-\d{4}-\d{4,10}(?!\d)', re.IGNORECASE)
 
 # The most CVE ids read from one patch header. A real patch cites a handful; a
 # header citing more than this is not a patch we can usefully cross-reference,

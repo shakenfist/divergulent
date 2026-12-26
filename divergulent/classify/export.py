@@ -159,7 +159,7 @@ def _shard_name(table: str, suffix: str | None) -> str:
 # and the name reaches both os.path.join and a table lookup -- so it is matched
 # whole against this, not merely prefix-tested. 'decision-../../../etc/hosts.jsonl'
 # starts with a known table name and traverses.
-_SHARD_NAME_RE = re.compile(r'^(%s)(-[A-Za-z0-9_-]+)?\.jsonl$' % '|'.join(_ALL_TABLES))
+_SHARD_NAME_RE = re.compile(r'(%s)(-[A-Za-z0-9_-]+)?\.jsonl' % '|'.join(_ALL_TABLES))
 
 
 def _table_of(shard_filename: str) -> str:
@@ -168,7 +168,7 @@ def _table_of(shard_filename: str) -> str:
     Rejects anything that is not exactly ``<table>[-<suffix>].jsonl``, which is
     also what keeps the name safe to join onto the export directory.
     """
-    match = _SHARD_NAME_RE.match(shard_filename)
+    match = _SHARD_NAME_RE.fullmatch(shard_filename)
     if match is None:
         raise ValueError('shard %r does not map to a known table' % shard_filename)
     return match.group(1)

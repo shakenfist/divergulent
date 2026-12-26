@@ -353,7 +353,8 @@ class TableOfTestCase(testtools.TestCase):
         for name in ('decision-../../../../etc/hosts.jsonl',
                      'decision/../../x.jsonl',
                      'decision-x/y.jsonl',
-                     '/etc/decision.jsonl'):
+                     '/etc/decision.jsonl',
+                     'decision.jsonl\n'):
             self.assertRaises(ValueError, export._table_of, name)
 
 

@@ -266,10 +266,14 @@ def _fetch_file(url: str, dest_path: str) -> None:
     _FETCHER.fetch(url, dest_path)
 
 
+class DownloadVerificationError(ValueError):
+    '''A downloaded file did not match the size or digest apt gave for it.'''
+
+
 def _verify_download(path: str, entry: _SourceFile) -> None:
     '''Check a downloaded file against the size and digest apt gave for it.
 
-    Raises :class:`ValueError` on a mismatch, which the corpus crawl records as
+    Raises :class:`DownloadVerificationError` on a mismatch, which the corpus crawl records as
     a package-row fetch error (and retries on resume) rather than carrying the
     body into the content-addressed store. Verifies whatever apt provided: a
     line with no SHA256 leaves the file unverified, which is what every
@@ -282,8 +286,8 @@ def _verify_download(path: str, entry: _SourceFile) -> None:
     if entry.size is not None:
         actual_size = os.path.getsize(path)
         if actual_size != entry.size:
-            raise ValueError('%s is %d bytes, apt said %d'
-                             % (os.path.basename(path), actual_size, entry.size))
+            raise DownloadVerificationError('%s is %d bytes, apt said %d'
+                                            % (os.path.basename(path), actual_size, entry.size))
     if entry.sha256 is None:
         return
     digest = hashlib.sha256()
@@ -292,8 +296,8 @@ def _verify_download(path: str, entry: _SourceFile) -> None:
             digest.update(chunk)
     actual = digest.hexdigest()
     if actual != entry.sha256:
-        raise ValueError('%s has sha256 %s, apt said %s'
-                         % (os.path.basename(path), actual, entry.sha256))
+        raise DownloadVerificationError('%s has sha256 %s, apt said %s'
+                                        % (os.path.basename(path), actual, entry.sha256))
 
 
 def _download_source(source_package: str, version: str, dest_dir: str,
@@ -543,7 +547,7 @@ class AptSourcePatches:
         '''
         try:
             source_format, texts = fetch_patch_texts(source_package, version, download=self._download)
-        except ValueError as error:
+        except DownloadVerificationError as error:
             print('divergulent: %s %s: refusing the download: %s'
                   % (source_package, version, error), file=sys.stderr)
             return PackagePatches(source_package, version, None, DivergenceState.UNKNOWN, [])

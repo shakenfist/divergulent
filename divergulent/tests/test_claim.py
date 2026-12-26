@@ -244,7 +244,7 @@ class CVEExtractionTestCase(testtools.TestCase):
         # arbitrarily long "CVE" id.
         text = _patch('Description: fix CVE-2024-%s\nForwarded: no\n' % ('1' * 400))
         claim = extract_claim('fix.patch', text)
-        self.assertEqual([], [cve for cve in claim.cves if len(cve) > 20])
+        self.assertEqual([], claim.cves)
 
     def test_duplicate_cves_deduped(self):
         text = _patch(
