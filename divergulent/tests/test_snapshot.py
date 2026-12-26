@@ -381,12 +381,12 @@ class DscTestCase(FixtureBackedTestCase):
     def test_the_orig_checksum_is_the_same_in_every_upload(self):
         """The maintainer's own checksum agrees that one orig serves all ten."""
         digests = {snapshot.read_dsc_checksums(
-            os.path.join(FIXTURE_DIR, 'anacron_%s.dsc' % version))[ORIG] for version in FIXTURE_VERSIONS}
+            os.path.join(FIXTURE_DIR, 'anacron_%s.dsc' % version))[ORIG]['sha256'] for version in FIXTURE_VERSIONS}
         self.assertEqual(1, len(digests))
 
     def test_the_checksum_describes_the_fixture_on_disk(self):
         checksums = snapshot.read_dsc_checksums(os.path.join(FIXTURE_DIR, 'anacron_2.3-46.dsc'))
-        self.assertEqual(hashlib.sha256(_fixture_bytes(ORIG)).hexdigest(), checksums[ORIG])
+        self.assertEqual(hashlib.sha256(_fixture_bytes(ORIG)).hexdigest(), checksums[ORIG]['sha256'])
 
     def test_a_dsc_without_any_checksum_field_reads_as_unknown(self):
         """Not as an empty upload: two of those would compare equal to each other."""
@@ -395,19 +395,22 @@ class DscTestCase(FixtureBackedTestCase):
             handle.write('Format: 3.0 (quilt)\nSource: anacron\n')
         self.assertIsNone(snapshot.read_dsc_checksums(path))
 
-    def test_the_legacy_files_field_is_read_when_there_is_no_sha256_field(self):
+    def test_the_legacy_files_field_is_read_when_it_is_the_only_one(self):
         path = os.path.join(self.scratch(), 'legacy.dsc')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write('Format: 1.0\nSource: anacron\nFiles:\n %s 12 anacron_2.3.orig.tar.gz\n' % ('d' * 32))
-        self.assertEqual({'anacron_2.3.orig.tar.gz': 'd' * 32}, snapshot.read_dsc_checksums(path))
+        self.assertEqual({'anacron_2.3.orig.tar.gz': {'md5sum': 'd' * 32}}, snapshot.read_dsc_checksums(path))
 
-    def test_the_sha256_field_is_preferred_over_the_legacy_one(self):
+    def test_every_checksum_field_is_read_rather_than_only_the_strongest(self):
+        """A caller comparing two uploads needs an algorithm both of them have."""
         path = os.path.join(self.scratch(), 'both.dsc')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write('Format: 3.0 (quilt)\nSource: anacron\n'
                          'Files:\n %s 12 anacron_2.3.orig.tar.gz\n'
-                         'Checksums-Sha256:\n %s 12 anacron_2.3.orig.tar.gz\n' % ('d' * 32, 'e' * 64))
-        self.assertEqual({'anacron_2.3.orig.tar.gz': 'e' * 64}, snapshot.read_dsc_checksums(path))
+                         'Checksums-Sha1:\n %s 12 anacron_2.3.orig.tar.gz\n'
+                         'Checksums-Sha256:\n %s 12 anacron_2.3.orig.tar.gz\n' % ('d' * 32, 'f' * 40, 'e' * 64))
+        self.assertEqual({'anacron_2.3.orig.tar.gz': {'md5sum': 'd' * 32, 'sha1': 'f' * 40, 'sha256': 'e' * 64}},
+                         snapshot.read_dsc_checksums(path))
 
 
 class OrigNameTestCase(testtools.TestCase):

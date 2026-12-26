@@ -129,16 +129,27 @@ def _dsc_bytes(package, version, upstream, orig_sha256):
     ).encode('utf-8')
 
 
-def _legacy_dsc_bytes(package, version, upstream, orig_md5):
-    """A ``Format: 1.0`` ``.dsc``, which carries MD5s in ``Files`` and no SHA-256 field."""
+def _dated_dsc_bytes(package, version, upstream, orig_md5, orig_sha256=None):
+    """A ``.dsc`` as the archive recorded it before, or after, stronger checksums arrived.
+
+    An upload old enough has its checksums in ``Files`` alone, as MD5s; a later
+    one has both. Which it is here is ``orig_sha256``.
+    """
+    stronger = ''
+    if orig_sha256 is not None:
+        stronger = ('Checksums-Sha256:\n'
+                    ' %s 1024 %s_%s.orig.tar.gz\n'
+                    ' %s 64 %s_%s.debian.tar.xz\n' % (
+                        orig_sha256, package, upstream, _DEBIAN_SHA256, package, version))
     return (
         'Format: 1.0\n'
         'Source: %s\n'
         'Version: %s\n'
+        '%s'
         'Files:\n'
         ' %s 1024 %s_%s.orig.tar.gz\n'
         ' %s 64 %s_%s.debian.tar.xz\n' % (
-            package, version, orig_md5, package, upstream, 'f' * 32, package, version)
+            package, version, stronger, orig_md5, package, upstream, 'f' * 32, package, version)
     ).encode('utf-8')
 
 
@@ -319,11 +330,11 @@ class CrawlTestCase(testtools.TestCase):
         # tarball a download.
         self.assertEqual(2, len(http.bytes_calls))
 
-    def test_a_moved_orig_is_recorded_for_a_legacy_format_pair(self):
-        """The older format has no SHA-256 field, and its uploads are not alike for want of one."""
+    def test_a_moved_orig_is_recorded_when_only_the_legacy_field_is_there(self):
+        """An upload too old for the stronger fields is still told from the next one."""
         archive = _Archive()
-        archive.add('alpha', '1.0-1', dsc_body=_legacy_dsc_bytes('alpha', '1.0-1', '1.0', 'a' * 32))
-        archive.add('alpha', '2.0-1', dsc_body=_legacy_dsc_bytes('alpha', '2.0-1', '2.0', 'c' * 32))
+        archive.add('alpha', '1.0-1', dsc_body=_dated_dsc_bytes('alpha', '1.0-1', '1.0', 'a' * 32))
+        archive.add('alpha', '2.0-1', dsc_body=_dated_dsc_bytes('alpha', '2.0-1', '2.0', 'c' * 32))
 
         http, stats = self._run(archive)
 
@@ -331,6 +342,35 @@ class CrawlTestCase(testtools.TestCase):
         self.assertEqual('orig-changed', row['state'])
         self.assertEqual([['alpha_1.0.orig.tar.gz', 'a' * 32]], row['from_origs'])
         self.assertEqual([['alpha_2.0.orig.tar.gz', 'c' * 32]], row['to_origs'])
+        self.assertEqual([], self.delta_calls)
+
+    def test_an_unchanged_orig_across_the_checksum_change_is_measured(self):
+        """One side records only an MD5 and the other a SHA-256 as well; the tarball is the same."""
+        archive = _Archive()
+        archive.add('alpha', '1.0-1', dsc_body=_dated_dsc_bytes('alpha', '1.0-1', '1.0', 'a' * 32))
+        archive.add('alpha', '1.0-2', dsc_body=_dated_dsc_bytes('alpha', '1.0-2', '1.0', 'a' * 32,
+                                                                orig_sha256=_ORIG_SHA256))
+
+        http, stats = self._run(archive)
+
+        row = _rows(self.work_dir)[0]
+        self.assertEqual('delta', row['state'])
+        self.assertEqual(4, row['changed'])
+        self.assertEqual(1, len(self.delta_calls))
+
+    def test_a_file_past_what_one_response_carries_is_refused_terminally(self):
+        """Not recorded as a download that failed: a restart would retry it for ever."""
+        self.patch(crawl, 'MAX_RESPONSE_BYTES', 10)
+        archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2')
+
+        http, stats = self._run(archive)
+
+        row = _rows(self.work_dir)[0]
+        self.assertEqual('error', row['state'])
+        self.assertTrue(row['error'].startswith('refused: '), row['error'])
+        self.assertIn('one response may carry', row['error'])
+        self.assertFalse(crawl.is_transient(row['error']))
+        self.assertEqual([], http.bytes_calls)
         self.assertEqual([], self.delta_calls)
 
     def test_a_dsc_with_no_checksums_is_an_error_row_rather_than_a_measurement(self):

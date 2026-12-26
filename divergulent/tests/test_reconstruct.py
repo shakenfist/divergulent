@@ -53,10 +53,18 @@ def _dsc(version):
     return os.path.join(FIXTURE_DIR, 'anacron_%s.dsc' % version)
 
 
-# A pair of consecutive `Format: 1.0` uploads, whose upstream tarball moved.
-# That format carries no SHA-256 field at all, so a reader of the newer field
-# alone sees nothing to tell these two uploads' tarballs apart.
+# A pair of consecutive uploads old enough that their checksums are recorded
+# in `Files` alone, as MD5s. A reader of the stronger fields alone sees nothing
+# to tell these two uploads' tarballs apart.
 LEGACY_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'uploads', 'adolc')
+
+# A pair spanning the archive's move to stronger checksums: the older upload
+# records only an MD5, the newer one an MD5, a SHA-1 and a SHA-256, and the
+# upstream tarball is the same in both.
+MIXED_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'uploads', 'anacron-mixed-digests')
+MIXED_PAIR = ('2.3-13.1', '2.3-13.2')
+MIXED_ORIG = 'anacron_2.3.orig.tar.gz'
+MIXED_ORIG_MD5 = '9fdfc50f5741643332722a9145146278'
 LEGACY_PAIR = ('1.8.7-11', '1.10.1-1')
 LEGACY_ORIGS = (('adolc_1.8.7.orig.tar.gz', 'cc842b4bae62160b5d307ba3155b2fda'),
                 ('adolc_1.10.1.orig.tar.gz', '69479b0f08b8c04edf6f887469b381a3'))
@@ -68,6 +76,10 @@ def _fixtures_present():
 
 def _legacy_dsc(version):
     return os.path.join(LEGACY_DIR, 'adolc_%s.dsc' % version)
+
+
+def _mixed_dsc(version):
+    return os.path.join(MIXED_DIR, 'anacron_%s.dsc' % version)
 
 
 class FakeRun:
@@ -314,10 +326,9 @@ class UploadDeltaTestCase(FixtureBackedTestCase):
         self.assertEqual('dpkg-source: error: cannot read', result.detail)
 
     def test_the_captured_uploads_all_share_one_upstream_tarball(self):
-        checksums = reconstruct.orig_checksums(_dsc(FIRST_PAIR[0]))
-        self.assertEqual(1, len(checksums))
-        self.assertEqual('anacron_2.3.orig.tar.gz', checksums[0][0])
-        self.assertEqual(checksums, reconstruct.orig_checksums(_dsc(FIRST_PAIR[1])))
+        digests = reconstruct.orig_digests(_dsc(FIRST_PAIR[0]))
+        self.assertEqual(['anacron_2.3.orig.tar.gz'], list(digests))
+        self.assertIsNone(reconstruct.compare_origs(_dsc(FIRST_PAIR[0]), _dsc(FIRST_PAIR[1])))
 
 
 class PublishedIncrementsTestCase(FixtureBackedTestCase):
@@ -329,7 +340,8 @@ class PublishedIncrementsTestCase(FixtureBackedTestCase):
 
         # Each upload is unpacked once and compared with both its neighbours,
         # which is only a measurement while they all share one upstream tarball.
-        self.assertEqual(1, len({reconstruct.orig_checksums(_dsc(version)) for version in versions}))
+        for before, after in zip(versions, versions[1:]):
+            self.assertIsNone(reconstruct.compare_origs(_dsc(before), _dsc(after)))
         scratch = self.scratch()
         trees = {}
         for version in versions:
@@ -389,8 +401,8 @@ class MovedOrigTestCase(ScratchTestCase):
         self.assertEqual(1, len(run.calls))
 
 
-class LegacyFormatTestCase(ScratchTestCase):
-    """A ``Format: 1.0`` pair, whose checksums live in the legacy field.
+class LegacyChecksumsTestCase(ScratchTestCase):
+    """A pair old enough that its checksums live in the legacy field alone.
 
     The fixtures are the real uploads this was found on: measured as a
     144,154-line increment, when what had actually happened was an upstream
@@ -403,10 +415,12 @@ class LegacyFormatTestCase(ScratchTestCase):
             self.skipTest('upload fixtures are not shipped in the sdist')
 
     def test_the_legacy_field_names_the_upstream_tarball(self):
-        self.assertEqual((LEGACY_ORIGS[0],), reconstruct.orig_checksums(_legacy_dsc(LEGACY_PAIR[0])))
-        self.assertEqual((LEGACY_ORIGS[1],), reconstruct.orig_checksums(_legacy_dsc(LEGACY_PAIR[1])))
+        self.assertEqual({LEGACY_ORIGS[0][0]: {'md5sum': LEGACY_ORIGS[0][1]}},
+                         reconstruct.orig_digests(_legacy_dsc(LEGACY_PAIR[0])))
+        self.assertEqual({LEGACY_ORIGS[1][0]: {'md5sum': LEGACY_ORIGS[1][1]}},
+                         reconstruct.orig_digests(_legacy_dsc(LEGACY_PAIR[1])))
 
-    def test_a_moved_orig_is_seen_in_a_legacy_format_pair(self):
+    def test_a_moved_orig_is_seen_when_only_the_legacy_field_is_there(self):
         run = FakeRun()
         result = reconstruct.upload_delta(_legacy_dsc(LEGACY_PAIR[0]), _legacy_dsc(LEGACY_PAIR[1]),
                                           run=run, workspace=self.scratch())
@@ -426,7 +440,7 @@ class UnreadableChecksumsTestCase(ScratchTestCase):
         return path
 
     def test_a_dsc_with_no_checksum_field_is_a_failure_rather_than_no_origs(self):
-        result = reconstruct.orig_checksums(self._dsc('bare', 'Format: 1.0\nSource: fake\n'))
+        result = reconstruct.orig_digests(self._dsc('bare', 'Format: 1.0\nSource: fake\n'))
         self.assertIsInstance(result, ReconstructionFailure)
         self.assertEqual('checksums', result.operation)
 
@@ -449,10 +463,80 @@ class UnreadableChecksumsTestCase(ScratchTestCase):
     def test_a_native_source_lists_no_orig_and_a_pair_of_them_is_measured(self):
         """A native upload has no upstream tarball to share, which is not the same as no answer."""
         native = 'Format: 3.0 (native)\nSource: fake\nFiles:\n %s 12 fake_1.0.tar.xz\n' % ('d' * 32)
-        self.assertEqual((), reconstruct.orig_checksums(self._dsc('native', native)))
+        self.assertEqual({}, reconstruct.orig_digests(self._dsc('native', native)))
         run = FakeRun(returncode=1, stderr=b'dpkg-source: error: stopped here\n')
         result = reconstruct.upload_delta(self._dsc('before', native), self._dsc('after', native),
                                           run=run, workspace=self.scratch())
         self.assertIsInstance(result, ReconstructionFailure)
         self.assertEqual('unpack', result.operation)
         self.assertEqual(1, len(run.calls))
+
+
+class MixedDigestTestCase(ScratchTestCase):
+    """A pair spanning the archive's move to stronger checksums.
+
+    The fixtures are the real uploads this was found on. Six pairs in a live
+    crawl were reported as upstream releases because one side's strongest
+    checksum was compared with the other's, and every one of them was a
+    packaging-only upload -- the kind this measurement exists to count.
+    """
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(_mixed_dsc(MIXED_PAIR[0])):
+            self.skipTest('upload fixtures are not shipped in the sdist')
+
+    def test_the_two_uploads_record_different_algorithms(self):
+        older = reconstruct.orig_digests(_mixed_dsc(MIXED_PAIR[0]))
+        newer = reconstruct.orig_digests(_mixed_dsc(MIXED_PAIR[1]))
+        self.assertEqual(['md5sum'], sorted(older[MIXED_ORIG]))
+        self.assertEqual(['md5sum', 'sha1', 'sha256'], sorted(newer[MIXED_ORIG]))
+        self.assertEqual(MIXED_ORIG_MD5, older[MIXED_ORIG]['md5sum'])
+
+    def test_an_unchanged_orig_is_not_a_move_across_the_checksum_change(self):
+        self.assertIsNone(reconstruct.compare_origs(_mixed_dsc(MIXED_PAIR[0]), _mixed_dsc(MIXED_PAIR[1])))
+
+    def test_such_a_pair_is_measured_rather_than_set_aside(self):
+        run = FakeRun(returncode=1, stderr=b'dpkg-source: error: stopped here\n')
+        result = reconstruct.upload_delta(_mixed_dsc(MIXED_PAIR[0]), _mixed_dsc(MIXED_PAIR[1]),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('unpack', result.operation)
+        self.assertEqual(1, len(run.calls))
+
+    def test_a_moved_orig_is_still_seen_on_the_algorithm_both_uploads_hold(self):
+        """The MD5 differs, so the stronger checksum one side lacks is not needed to tell."""
+        newer = os.path.join(self.scratch(), 'moved.dsc')
+        with open(_mixed_dsc(MIXED_PAIR[1]), 'r', encoding='utf-8') as handle:
+            body = handle.read().replace(MIXED_ORIG_MD5, 'a' * 32)
+        with open(newer, 'w', encoding='utf-8') as handle:
+            handle.write(body)
+        result = reconstruct.compare_origs(_mixed_dsc(MIXED_PAIR[0]), newer)
+        self.assertIsInstance(result, OrigChanged)
+        self.assertEqual(((MIXED_ORIG, MIXED_ORIG_MD5),), result.from_origs)
+        self.assertEqual(((MIXED_ORIG, 'a' * 32),), result.to_origs)
+
+
+class NoCommonAlgorithmTestCase(ScratchTestCase):
+    """Nothing in common is nothing to say, not a verdict of unchanged."""
+
+    def _dsc(self, name, field, digest):
+        path = os.path.join(self.write_tree(os.path.join(self.scratch(), name), {}), 'fake.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('Source: fake\nVersion: 1-1\n%s:\n %s 12 fake_1.orig.tar.gz\n' % (field, digest))
+        return path
+
+    def test_a_pair_sharing_no_algorithm_fails_closed(self):
+        result = reconstruct.compare_origs(self._dsc('before', 'Checksums-Sha256', 'e' * 64),
+                                           self._dsc('after', 'Files', 'd' * 32))
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('checksums', result.operation)
+        self.assertIn('no checksum in common', result.detail)
+
+    def test_such_a_pair_is_not_unpacked(self):
+        run = FakeRun()
+        result = reconstruct.upload_delta(self._dsc('before', 'Checksums-Sha256', 'e' * 64),
+                                          self._dsc('after', 'Files', 'd' * 32),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual([], run.calls)

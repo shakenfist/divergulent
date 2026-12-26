@@ -44,9 +44,11 @@ SRCFILES_NAMESPACE = 'snapshot-srcfiles'
 VERSIONS_TTL_SECONDS = 24 * 60 * 60
 SRCFILES_TTL_SECONDS = 30 * 24 * 60 * 60
 
-# Preferred first: a ``3.0`` upload carries both fields, a ``1.0`` upload only
-# the second.
-_DSC_CHECKSUM_FIELDS = (('Checksums-Sha256', 'sha256'), ('Files', 'md5sum'))
+# Every ``.dsc`` has ``Files``; the stronger fields arrived later and an upload
+# made before they did carries none of them, whatever its source format. So
+# which of these a ``.dsc`` holds says when it was uploaded, not what format it
+# is, and two uploads can only be told apart by an algorithm both of them hold.
+_DSC_CHECKSUM_FIELDS = (('Checksums-Sha256', 'sha256'), ('Checksums-Sha1', 'sha1'), ('Files', 'md5sum'))
 
 DSC_SUFFIX = '.dsc'
 DEBIAN_TARBALL_MARKER = '.debian.tar.'
@@ -154,22 +156,22 @@ def ordered_versions(versions: list[str]) -> list[str]:
     return [version for _key, version in sorted(usable, key=lambda pair: pair[0])]
 
 
-def read_dsc_checksums(path: str) -> dict[str, str] | None:
-    """Map file name to checksum for every file a ``.dsc`` lists, or None if it lists none.
+def read_dsc_checksums(path: str) -> dict[str, dict[str, str]] | None:
+    """Map each file a ``.dsc`` lists to every checksum it records for it, or None for none.
 
-    These are the maintainer's own checksums, which ``dpkg-source`` validates
-    when it unpacks. Which field carries them depends on the source format: a
-    ``3.0`` upload has ``Checksums-Sha256``, while a ``1.0`` upload has only
-    the legacy ``Files``, whose checksum is an MD5. Every ``.dsc`` of every
-    format has ``Files``, so it is the fallback -- and an MD5 read from it
-    serves to tell one upload's tarball from another's, never as an integrity
-    guarantee, which is ``dpkg-source``'s job against whichever field the
-    format carries.
+    ``{file name: {algorithm: digest}}``, with every field the ``.dsc`` carries
+    read rather than only the strongest, because which of them it carries
+    depends on the upload's age: one from before the stronger fields existed
+    has its checksums in ``Files`` alone, as an MD5. A caller comparing two
+    uploads therefore has to pick an algorithm both of them hold, and can only
+    do that if it is told all of them. An MD5 read here serves to tell one
+    upload's tarball from another's and is never an integrity guarantee, which
+    is ``dpkg-source``'s job against whichever field the upload carries.
 
-    None says neither field was there to read: a truncated download, or a file
-    that is not a ``.dsc`` at all. That is deliberately not an empty mapping,
-    which would read as "this upload lists no files" and compare equal to the
-    same answer about a different upload.
+    None says no field was there to read: a truncated download, or a file that
+    is not a ``.dsc`` at all. That is deliberately not an empty mapping, which
+    would read as "this upload lists no files" and compare equal to the same
+    answer about a different upload.
 
     The parser renders a field as one mapping per file, and that mapping is not
     a ``dict`` subclass, so the entries are tested against the abstract type. A
@@ -178,12 +180,12 @@ def read_dsc_checksums(path: str) -> dict[str, str] | None:
     """
     with open(path, 'r', encoding='utf-8', errors='replace') as handle:
         dsc = deb822.Dsc(handle)
-    for field, digest_key in _DSC_CHECKSUM_FIELDS:
-        checksums = {entry['name']: entry[digest_key] for entry in (dsc.get(field) or [])
-                     if isinstance(entry, Mapping) and 'name' in entry and digest_key in entry}
-        if checksums:
-            return checksums
-    return None
+    checksums: dict[str, dict[str, str]] = {}
+    for field, algorithm in _DSC_CHECKSUM_FIELDS:
+        for entry in (dsc.get(field) or []):
+            if isinstance(entry, Mapping) and 'name' in entry and algorithm in entry:
+                checksums.setdefault(entry['name'], {})[algorithm] = entry[algorithm]
+    return checksums or None
 
 
 class SnapshotSource:

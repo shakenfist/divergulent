@@ -55,7 +55,7 @@ from pathlib import Path
 
 from divergulent import reconstruct
 from divergulent.cache import Cache, default_cache_dir
-from divergulent.http import HttpClient
+from divergulent.http import HttpClient, MAX_RESPONSE_BYTES
 from divergulent.progress import Progress
 from divergulent.sources import snapshot
 from divergulent.sources.snapshot import SnapshotFailure, SnapshotSource
@@ -309,19 +309,25 @@ def _pair(package: str, from_version: str, to_version: str, *, source, store: _S
         if index.total_bytes > max_unpack_bytes:
             return _error_row(package, from_version, to_version, 'refused: %s %s declares %d bytes, past the %d '
                               'byte limit' % (package, version, index.total_bytes, max_unpack_bytes))
+        # A file past what one response may carry can never be fetched, so the
+        # upload is refused here rather than left to fail as a download that a
+        # restart would try again for ever.
+        oversized = next((entry for entry in index.files if entry.size > MAX_RESPONSE_BYTES), None)
+        if oversized is not None:
+            return _error_row(package, from_version, to_version,
+                              'refused: %s %s declares %s at %d bytes, past the %d bytes one response may carry'
+                              % (package, version, oversized.name, oversized.size, MAX_RESPONSE_BYTES))
         outcome = store.fetch(source, package, version, index.dsc)
         if isinstance(outcome, SnapshotFailure):
             return _error_row(package, from_version, to_version, 'fetch-failed: %s' % outcome)
         dscs[version] = outcome
 
-    origs = {}
-    for version in (from_version, to_version):
-        checksums = reconstruct.orig_checksums(dscs[version])
-        if isinstance(checksums, reconstruct.ReconstructionFailure):
-            return _error_row(package, from_version, to_version, 'reconstruct-failed: %s' % checksums)
-        origs[version] = checksums
-    if origs[from_version] != origs[to_version]:
-        return _orig_changed_row(package, from_version, to_version, origs[from_version], origs[to_version])
+    comparison = reconstruct.compare_origs(dscs[from_version], dscs[to_version])
+    if isinstance(comparison, reconstruct.ReconstructionFailure):
+        return _error_row(package, from_version, to_version, 'reconstruct-failed: %s' % comparison)
+    if isinstance(comparison, reconstruct.OrigChanged):
+        return _orig_changed_row(package, from_version, to_version,
+                                 comparison.from_origs, comparison.to_origs)
 
     for version in (from_version, to_version):
         for upload_file in indexes[version].files:
@@ -410,7 +416,10 @@ def crawl(packages: list[str], work_dir: str, *, make_source: Callable[[float], 
         stats.interval_seconds, budget_seconds / 3600.0, planned_requests(stats.uploads)))
 
     source = make_source(stats.interval_seconds)
-    store = _Store(work_dir, max_bytes_total=max_bytes_total, max_file_bytes=max_unpack_bytes)
+    # No single file may be larger than one response may carry, whatever the
+    # unpack limit allows the upload as a whole.
+    store = _Store(work_dir, max_bytes_total=max_bytes_total,
+                   max_file_bytes=min(max_unpack_bytes, MAX_RESPONSE_BYTES))
     workspace = os.path.join(work_dir, WORKSPACE_NAME)
     os.makedirs(workspace, exist_ok=True)
     progress = Progress(len(pending), enabled=not quiet)

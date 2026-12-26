@@ -67,6 +67,10 @@ _EXCLUDED_FROM_TREE = frozenset(['debian', '.pc'])
 # untrusted downloads, so reading tar headers can fail in any of these ways.
 _ARCHIVE_ERRORS = (tarfile.TarError, lzma.LZMAError, zlib.error, EOFError, OSError)
 
+# Strongest first. Which of these an upload records depends on when it was
+# made, so a pair is compared on the strongest the two have in common.
+_DIGEST_PREFERENCE = ('sha256', 'sha1', 'md5sum')
+
 # Enough of a file to recognise one that is not text, as the comparer does.
 _SNIFF_BYTES = 64 * 1024
 _COMPARE_CHUNK_BYTES = 1 << 20
@@ -119,10 +123,16 @@ class TreeDelta:
 class OrigChanged:
     """A pair of uploads built from different upstream tarballs.
 
-    Each entry is the ``(file name, SHA-256)`` the upload's own ``.dsc``
-    records. There is deliberately no line count: the two trees hold different
-    upstream code, so a diff between them measures an upstream release rather
-    than what the upload changed.
+    Each entry is a ``(file name, checksum)`` from the upload's own ``.dsc``:
+    the checksum of the algorithm the two uploads were compared on where they
+    name the same tarballs, and the strongest each one records where they do
+    not. It is a SHA-256 for an upload recent enough to carry one and an MD5
+    for an older one, so the two sides of one of these are comparable with each
+    other and not with another pair's.
+
+    There is deliberately no line count: the two trees hold different upstream
+    code, so a diff between them measures an upstream release rather than what
+    the upload changed.
     """
 
     kind: ClassVar[str] = 'orig-changed'
@@ -131,27 +141,69 @@ class OrigChanged:
     to_origs: tuple[tuple[str, str], ...]
 
 
-def orig_checksums(dsc_path: str) -> tuple[tuple[str, str], ...] | ReconstructionFailure:
-    """The upstream tarballs a ``.dsc`` names, each with the maintainer's checksum.
-
-    Sorted, so two uploads whose tarballs are the same compare equal however
-    the field was ordered. A multi-tarball source has several, and all of them
-    have to match for the pair to be comparable. The checksum is a SHA-256
-    where the format carries one and an MD5 from the legacy field where it does
-    not; either tells one upload's tarball from another's, which is all this is
-    compared for.
+def orig_digests(dsc_path: str) -> dict[str, dict[str, str]] | ReconstructionFailure:
+    """The upstream tarballs a ``.dsc`` names, each with every checksum it records.
 
     An empty result and a failure are different answers, and the difference is
     what keeps a pair from being measured that should not be. A native source
     lists no upstream tarball at all, and two such uploads are comparable, so
     that is the empty result. A ``.dsc`` whose checksums could not be read is
-    the failure: nothing is known about its tarballs, and "nothing known"
-    must not compare equal to itself.
+    the failure: nothing is known about its tarballs, and "nothing known" must
+    not compare equal to itself.
     """
     listed = read_dsc_checksums(dsc_path)
     if listed is None:
         return ReconstructionFailure('checksums', dsc_path, 'the .dsc lists no file checksums')
-    return tuple(sorted((name, digest) for name, digest in listed.items() if is_orig_name(name)))
+    return {name: digests for name, digests in listed.items() if is_orig_name(name)}
+
+
+def compare_origs(from_dsc: str, to_dsc: str) -> OrigChanged | ReconstructionFailure | None:
+    """Whether two uploads were built from the same upstream tarballs.
+
+    None says they were, so what they differ by is the upload's own doing and
+    the pair can be measured. A multi-tarball source has several tarballs and
+    all of them have to match.
+
+    The comparison is made on an algorithm *both* uploads record, strongest
+    first, never on each one's own best: the stronger checksum fields arrived
+    in the archive partway through the history being read, so a pair that
+    spans their arrival holds a SHA-256 on one side and only an MD5 on the
+    other, and comparing those two would report every such pair as a new
+    upstream release. Where the two share no algorithm at all, nothing can be
+    said and the pair fails rather than being guessed at.
+    """
+    from_digests = orig_digests(from_dsc)
+    if isinstance(from_digests, ReconstructionFailure):
+        return from_digests
+    to_digests = orig_digests(to_dsc)
+    if isinstance(to_digests, ReconstructionFailure):
+        return to_digests
+
+    if set(from_digests) != set(to_digests):
+        return OrigChanged(from_origs=_one_checksum_each(from_digests),
+                           to_origs=_one_checksum_each(to_digests))
+    for name in sorted(from_digests):
+        shared = [algorithm for algorithm in _DIGEST_PREFERENCE
+                  if algorithm in from_digests[name] and algorithm in to_digests[name]]
+        if not shared:
+            return ReconstructionFailure('checksums', to_dsc,
+                                         'the two uploads record no checksum in common for %s' % name)
+        if from_digests[name][shared[0]] != to_digests[name][shared[0]]:
+            return OrigChanged(from_origs=_one_checksum_each(from_digests, shared[0]),
+                               to_origs=_one_checksum_each(to_digests, shared[0]))
+    return None
+
+
+def _one_checksum_each(digests: dict[str, dict[str, str]],
+                       algorithm: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Each tarball with one checksum: the compared algorithm, or the strongest it has."""
+    rendered = []
+    for name in sorted(digests):
+        held = digests[name]
+        key = algorithm if algorithm in held else next(
+            (candidate for candidate in _DIGEST_PREFERENCE if candidate in held), sorted(held)[0])
+        rendered.append((name, held[key]))
+    return tuple(rendered)
 
 
 def source_archive_paths(dsc_path: str) -> list[str] | None:
@@ -299,14 +351,9 @@ def upload_delta(from_dsc: str, to_dsc: str, *,
     Both trees are unpacked under ``workspace`` and removed before this
     returns, whatever it returns.
     """
-    from_origs = orig_checksums(from_dsc)
-    if isinstance(from_origs, ReconstructionFailure):
-        return from_origs
-    to_origs = orig_checksums(to_dsc)
-    if isinstance(to_origs, ReconstructionFailure):
-        return to_origs
-    if from_origs != to_origs:
-        return OrigChanged(from_origs=from_origs, to_origs=to_origs)
+    comparison = compare_origs(from_dsc, to_dsc)
+    if comparison is not None:
+        return comparison
 
     scratch = tempfile.mkdtemp(dir=workspace, prefix='divergulent-reconstruct-')
     try:
