@@ -46,6 +46,8 @@ jobs:
         # visible in the workflow log. Warns only; never fails the job.
         run: tools/check-dns-cache.sh
 
+      # The shared action waits for apt's locks; the step timeout bounds that wait
+      # so a hang behind unattended-upgrades fails here rather than stalling the job.
       - name: Install build prerequisites
         id: apt
         timeout-minutes: 15

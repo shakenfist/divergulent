@@ -54,6 +54,7 @@ ensure_deb_src() {
 
     # CI passes the shared wrapper from shakenfist/actions/apt-install, which
     # waits for apt's locks and calls sudo itself.
+    echo "apt-get update via ${APT_GET_SH:-sudo apt-get (no lock wait)}"
     if [ -n "${APT_GET_SH:-}" ]; then
         "$APT_GET_SH" update
     else

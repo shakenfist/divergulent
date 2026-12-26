@@ -9,7 +9,7 @@
   },
   "secret-scan.yml:gitleaks": {
     "exposure": "RUNS_PR_CODE",
-    "reason": "Checks out the full history and runs tools/gitleaks-scan.sh from the branch. gitleaks itself comes from Debian, but the script driving it, its scope and its positive control are the branch's, and the job holds root through sudo apt-get."
+    "reason": "Checks out the full history and runs tools/gitleaks-scan.sh from the branch. gitleaks itself comes from Debian, but the script driving it, its scope and its positive control are the branch's, and the job holds root through the shared apt-install action's sudo."
   },
   "unit-tests.yml:checks": {
     "exposure": "RUNS_PR_CODE",
