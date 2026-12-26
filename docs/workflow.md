@@ -133,6 +133,12 @@ the badge, collapse and construct tally give the human-review
 stage below renders from it. These axes are described with the rules
 in [deterministic-rules.md](deterministic-rules.md).
 
+A patch whose body the pass cannot read — missing from the corpus
+store, or undecodable — is recorded as a `record-error` observation
+with no category decision and the run continues; it is unassessed, and
+clears itself once the corpus is repaired. A failure in the recording
+itself is systemic and still stops the run.
+
 ### 6. The security-risk gate
 
 Before spending the expensive triage pass, a cheap, claim-blind LLM

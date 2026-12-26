@@ -47,7 +47,7 @@ from divergulent.classify import reach as reach_mod
 from divergulent.classify import reviewability as reviewability_mod
 from divergulent.classify import security_tracker as tracker_mod
 from divergulent.classify import triage as triage_mod
-from divergulent.classify.classify import iter_classified
+from divergulent.classify.classify import UnreadableFingerprint, iter_classified
 from divergulent.classify.rules import RULES_VERSION
 
 # The observation source: the single dangerous-construct scan rule.  All
@@ -65,6 +65,21 @@ _SCAN_KIND = 'dangerous-construct'
 # ``injection.INJECTION_RULES_VERSION``.
 _INJECTION_RULE_ID = 'injection-scan'
 
+# The observation kind and source for a fingerprint the shared pass could not
+# read or classify.  Not a rule: it records an operational fact about the corpus
+# (a missing or unreadable body), which is why it is an observation and can never
+# settle a category.  Versioned like the rules so a later change to what the
+# recorder files for a failure supersedes the old rows rather than stacking.
+_RECORD_ERROR_KIND = 'record-error'
+_RECORD_ERROR_RULE_ID = 'recorder'
+RECORD_ERROR_VERSION = 1
+
+# How many fingerprints one transaction covers.  A compromise between the fsync
+# cost that made the whole run one transaction and the work an exception
+# discards: at ~60k fingerprints this is ~30 commits, which is noise next to the
+# inserts, and it bounds the loss to the current batch.
+COMMIT_EVERY = 2000
+
 
 @dataclass
 class RecordStats:
@@ -79,7 +94,9 @@ class RecordStats:
     heuristic decisions a ``reconcile`` run retired because the winning rule for
     that fingerprint changed.  ``reviewability_*`` counts the deterministic size
     (reviewability) observation, one per fingerprint.  ``fingerprints`` is the
-    number of distinct fingerprints classified.
+    number of distinct fingerprints the pass yielded, including the unreadable
+    ones counted by ``record_errors`` -- so it is the denominator of the run,
+    not a count of successes.
     """
 
     decisions_appended: int = 0
@@ -124,6 +141,13 @@ class RecordStats:
     external_decisions_superseded: int = 0
     external_obs_appended: int = 0
     external_obs_skipped: int = 0
+    # Fingerprints the shared pass could not read or classify, recorded as
+    # ``record-error`` observations. ``record_errors`` counts the fingerprints
+    # this run failed on (whether or not a row was appended for them);
+    # ``record_errors_healed`` counts stale error rows retracted because the
+    # fingerprint now reads.
+    record_errors: int = 0
+    record_errors_healed: int = 0
     fingerprints: int = 0
 
 
@@ -136,6 +160,70 @@ def _category_rule_versions(registry: list[ledger_mod.RegisteredRule]) -> dict[s
     recorder only ever looks up a content-category ``decided_by`` in it.
     """
     return {rule.rule_id: rule.version for rule in registry}
+
+
+def _commit_periodically(conn, stats):
+    """Checkpoint the batch every ``COMMIT_EVERY`` fingerprints.
+
+    A run records ~60k fingerprints in one transaction for speed.  That made an
+    exception anywhere in the run discard every row before it, and because the
+    input is deterministic the retry failed in exactly the same place -- so the
+    work could never be made, only lost.  Checkpointing keeps nearly all of the
+    single-transaction speed (one fsync per ``COMMIT_EVERY``) and makes the
+    recorder's idempotency do the rest: a re-run skips the committed prefix and
+    resumes where the failure was, rather than starting over.
+
+    A partial run is a valid ledger state, not a torn one: every decision and
+    observation it wrote is individually true and individually reconciled, so
+    committing between fingerprints cannot leave a half-recorded one.
+    """
+    if stats.fingerprints % COMMIT_EVERY == 0:
+        conn.commit()
+
+
+def _record_error(conn, record, now, stats):
+    """File a ``record-error`` observation for a fingerprint that would not read.
+
+    The failure is made VISIBLE rather than counted and forgotten: the ledger is
+    the audit trail, so a patch the pipeline could not look at leaves a row
+    saying so, carrying the representative sha and the exception.  Idempotent
+    like every other block -- a re-run over a corpus still missing the same blob
+    finds its own row live and appends nothing.
+    """
+    stats.record_errors += 1
+    detail = record.representative_sha
+    evidence = record.error
+    if ledger_mod.live_observation_exists(
+            conn, fingerprint=record.fingerprint, observed_by=_RECORD_ERROR_RULE_ID,
+            rule_version=RECORD_ERROR_VERSION, detail=detail, evidence=evidence):
+        return
+    # Retire any earlier error row for this fingerprint before appending: the
+    # exception text is part of the row, so a blob that now fails differently
+    # must supersede its predecessor instead of stacking a second live row.
+    ledger_mod.supersede_observations_for_fingerprint(
+        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
+        observed_by=_RECORD_ERROR_RULE_ID, superseded_at=now, commit=False)
+    ledger_mod.append_observation(
+        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
+        detail=detail, evidence=evidence, observed_by=_RECORD_ERROR_RULE_ID,
+        rule_version=RECORD_ERROR_VERSION, observed_at=now, commit=False)
+
+
+def _heal_record_error(conn, record, observations, now, stats):
+    """Retract a stale ``record-error`` row for a fingerprint that now reads.
+
+    Without this a blob restored to the corpus would carry its error row
+    forever, so the ledger would keep reporting a patch as unreadable after the
+    pipeline had read and classified it.  Reads the per-fingerprint observation
+    snapshot the caller already took rather than issuing its own query, so the
+    ~60k fingerprints that never failed cost nothing.
+    """
+    if not any(obs['kind'] == _RECORD_ERROR_KIND and obs['observed_by'] == _RECORD_ERROR_RULE_ID
+               and obs['superseded_at'] is None for obs in observations):
+        return
+    stats.record_errors_healed += ledger_mod.supersede_observations_for_fingerprint(
+        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
+        observed_by=_RECORD_ERROR_RULE_ID, superseded_at=now, commit=False)
 
 
 def _record_external_cve(conn, record, tracker_conn, tracker_date, now, stats,
@@ -248,6 +336,12 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
       from the flag, ``observed_by='dangerous-construct-scan'``,
       ``rule_version=RULES_VERSION``, ``observed_at=now``.
 
+    A fingerprint the shared pass could not read gets neither: it is recorded as
+    one ``record-error`` observation carrying the representative sha and the
+    exception, counted in ``stats.record_errors``, and the run continues.  The
+    row is retracted by a later run that reads the blob successfully, so a
+    restored corpus does not keep reporting a patch as unreadable.
+
     Idempotent: a decision is skipped when a LIVE decision already exists for
     ``(fingerprint, decided_by, rule_version)``; the deterministic observation
     blocks each compare the fingerprint's DESIRED set against its LIVE one and
@@ -311,10 +405,23 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
         stats.fingerprints += 1
         if progress is not None:
             progress.step(record.fingerprint[:12])
+
+        # A fingerprint the shared pass could not read: file the failure and carry
+        # on. There is nothing to classify -- no claim, profile or verdict exists --
+        # so every block below is skipped for it. This is the only per-patch failure
+        # the recorder absorbs; a failure in the blocks below is systemic (an
+        # unregistered rule, a flag family with no block, a broken database) and
+        # still stops the run, because absorbing those would file ~60k identical
+        # error rows and bury the defect that caused them.
+        if isinstance(record, UnreadableFingerprint):
+            _record_error(conn, record, now, stats)
+            _commit_periodically(conn, stats)
+            continue
+
         verdict = record.verdict
 
-        # ONE read of this fingerprint's observations, filtered three ways below
-        # (dangerous-construct, injection, generated) instead of the same indexed
+        # ONE read of this fingerprint's observations, filtered four ways below
+        # (record-error, dangerous-construct, injection, generated) instead of the same indexed
         # SELECT issued three times per fingerprint -- ~180k queries over the corpus
         # where the clean 93% used to issue none. Safe to snapshot ahead of the
         # writes because each block reads only its OWN kind/observed_by and writes
@@ -322,6 +429,10 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
         # invariant is what makes the snapshot correct rather than merely faster:
         # a future block that writes ANOTHER block's rows must re-read instead.
         observations = ledger_mod.observations_for(conn, record.fingerprint)
+
+        # This fingerprint read cleanly, so any error row from an earlier run over
+        # a corpus that was missing its blob is now stale and must be retracted.
+        _heal_record_error(conn, record, observations, now, stats)
 
         # The winning content-category rule decided this fingerprint; record its
         # id and its OWN registered version so a later supersede keys exactly.
@@ -563,6 +674,8 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
             _record_external_cve(conn, record, tracker_conn, tracker_date, now, stats,
                                  bts_conn=bts_conn, bts_date=bts_date)
 
+        _commit_periodically(conn, stats)
+
     if tracker_conn is not None:
         tracker_conn.close()
     if bts_conn is not None:
@@ -571,9 +684,12 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
     if progress is not None:
         progress.finish()
 
-    # One commit for the whole batch: the appends above ran ``commit=False`` so
-    # ~60k inserts are a single transaction (one fsync) rather than one per row,
-    # which turns an ~11-minute build into seconds. Same-connection reads during
-    # the loop still saw the uncommitted rows, so idempotency was unaffected.
+    # The final partial checkpoint. The appends above ran ``commit=False`` and
+    # ``_commit_periodically`` groups them into transactions of COMMIT_EVERY
+    # fingerprints -- one fsync per ~2k rather than one per row, which is what
+    # keeps an ~11-minute build at seconds, while bounding what an exception
+    # throws away to the current batch instead of the whole run. Same-connection
+    # reads during the loop see the uncommitted rows either way, so idempotency
+    # is unaffected by where the boundaries fall.
     conn.commit()
     return stats

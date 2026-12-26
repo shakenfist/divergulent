@@ -669,6 +669,33 @@ corroboration the tracker no longer supports. The tier is a scalpel,
 not a sweep: only 10.1% of corpus patches claim any reference at all
 (8.9% a Debian bug, 1.44% a CVE). (`cross_reference.py`)
 
+### Unreadable fingerprints — `record-error`
+
+Not a rule, and the only observation in this document that says
+nothing about a patch's *content*: it says the pipeline could not
+look at the patch. The shared per-fingerprint pass
+(`classify.iter_classified`) reads one body per fingerprint; a body
+missing from the content-addressed store, or one that will not
+decode, yields an `UnreadableFingerprint` instead of a verdict. The
+recorder files that as one `record-error` observation
+(`observed_by='recorder'`, `RECORD_ERROR_VERSION`) whose `detail` is
+the representative sha and whose `evidence` is the exception.
+
+The fingerprint gets **no category decision of any kind**, so it is
+unassessed rather than settled — the same posture as an UNKNOWN
+everywhere else in the project: a patch nobody could read must never
+read as a clean one. The row is retracted when a later run reads the
+body successfully, so a repaired corpus clears its own errors instead
+of carrying a permanent false report. See the runbook for what to do
+when a run prints `RECORD ERRORS`.
+
+The guard is deliberately narrow. A failure in the *recording* blocks
+— an unregistered winning rule, a flag family with no block, a broken
+database — is systemic rather than per-patch, so it still stops the
+run: absorbing those would file one identical error row per
+fingerprint and bury the defect that caused them. (`classify.py`,
+`record.py`)
+
 ### The claim extractor — deterministic, but never trusted
 
 For completeness: the DEP-3 claim extraction (`claim.py`) is also
@@ -696,7 +723,8 @@ below one — an unreviewed guess never beats an explainable rule.
 Every deterministic tier carries its own version constant
 (`RULES_VERSION`, `CONTENT_RULE_VERSION`, `CLAIM_RULE_VERSION`,
 `REVIEWABILITY_VERSION`, `REACH_VERSION`, `EXTERNAL_CVE_VERSION`,
-`INJECTION_RULES_VERSION`, `GENERATED_RULES_VERSION`), so
+`INJECTION_RULES_VERSION`, `GENERATED_RULES_VERSION`,
+`RECORD_ERROR_VERSION`), so
 changing a rule or threshold is a new identity: re-recording
 supersedes exactly the decisions the old version made, the audit
 trail keeps the old ones, and nothing is silently reclassified. The

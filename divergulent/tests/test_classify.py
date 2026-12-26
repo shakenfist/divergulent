@@ -428,3 +428,79 @@ class CliTestCase(testtools.TestCase):
         self.assertEqual(0, rc)
         self.assertTrue(os.path.exists(os.path.join(tmp.name, 'classification.sqlite')))
         self.assertTrue(os.path.exists(os.path.join(tmp.name, 'classification-findings.md')))
+
+
+class UnreadableFingerprintTestCase(testtools.TestCase):
+    """One unreadable body must not abort the pass over the rest.
+
+    The shared pass reads ~60k bodies; before these tests a single missing blob
+    raised out of the generator and took both its consumers with it.
+    """
+
+    def _corpus_missing(self, text):
+        """A synthetic corpus with one body deleted from the store."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        index_path = _build_synthetic_corpus(tmp.name)
+        sha = body_sha256(text)
+        os.unlink(os.path.join(tmp.name, 'bodies', sha[:2], sha))
+        return tmp.name, index_path, sha
+
+    def test_missing_body_is_yielded_as_unreadable(self):
+        corpus_dir, index_path, sha = self._corpus_missing(DOC_ONLY)
+        records = list(classify.iter_classified(corpus_dir, index_path))
+        # Every fingerprint is still yielded -- four, as with a whole corpus.
+        self.assertEqual(4, len(records))
+        unreadable = [r for r in records if isinstance(r, classify.UnreadableFingerprint)]
+        self.assertEqual(1, len(unreadable))
+        self.assertEqual(_fp(DOC_ONLY), unreadable[0].fingerprint)
+        self.assertEqual(sha, unreadable[0].representative_sha)
+        # The exception is carried verbatim so the ledger row can name it.
+        self.assertIn('FileNotFoundError', unreadable[0].error)
+        # Its provenance survives, so a reader can find the patch that failed.
+        self.assertEqual('doc.patch', unreadable[0].representative_patch_name)
+        self.assertEqual('pkg-b', unreadable[0].representative_package)
+
+    def test_the_other_fingerprints_still_classify(self):
+        corpus_dir, index_path, _ = self._corpus_missing(DOC_ONLY)
+        result = classify.classify_index(corpus_dir, index_path)
+        # Three assessed, one unassessed -- and the unreadable one is NOT in the
+        # classifications, so it can never read as a clean 'packaging' verdict.
+        self.assertEqual(3, result.total_fingerprints)
+        self.assertEqual(1, len(result.unreadable))
+        self.assertEqual(_fp(DOC_ONLY), result.unreadable[0].fingerprint)
+        self.assertNotIn(_fp(DOC_ONLY), {c.fingerprint for c in result.classifications})
+        self.assertIn(_fp(MODE_ONLY), {c.fingerprint for c in result.classifications})
+
+    def test_undecodable_body_is_unreadable_not_fatal(self):
+        # A blob that is not valid UTF-8: read_body raises UnicodeDecodeError,
+        # which is as per-patch a failure as a missing file and must degrade the
+        # same way rather than ending the pass.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        index_path = _build_synthetic_corpus(tmp.name)
+        sha = body_sha256(SUBSTANTIVE)
+        with open(os.path.join(tmp.name, 'bodies', sha[:2], sha), 'wb') as handle:
+            handle.write(b'--- a/src/widget.c\n+\xff\xfe not utf-8\n')
+
+        result = classify.classify_index(tmp.name, index_path)
+        self.assertEqual(3, result.total_fingerprints)
+        self.assertEqual(1, len(result.unreadable))
+        self.assertIn('UnicodeDecodeError', result.unreadable[0].error)
+
+    def test_a_whole_corpus_reports_nothing_unreadable(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        index_path = _build_synthetic_corpus(tmp.name)
+        result = classify.classify_index(tmp.name, index_path)
+        self.assertEqual([], result.unreadable)
+        self.assertEqual(4, result.total_fingerprints)
+
+    def test_unreadable_index_still_raises(self):
+        # The guard is per-fingerprint only: an index that cannot be read is not
+        # one bad patch, and there is nothing honest to degrade to.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assertRaises(
+            sqlite3.OperationalError,
+            lambda: list(classify.iter_classified(tmp.name, os.path.join(tmp.name, 'nope.sqlite'))))
