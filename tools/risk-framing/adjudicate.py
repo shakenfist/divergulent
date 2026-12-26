@@ -10,7 +10,9 @@ routing reason or the external provenance detail. The source package and patch n
 from the ledger or index and never rendered as metadata; the diff body is shown byte for byte as the
 gate sees it, so its ``---``/``+++`` paths may still identify the package. The frame's members carry
 a band and a provenance detail because the label file needs them for re-weighting; they are copied
-from the frame to the output and are never rendered.
+from the frame to the output and are never rendered. The frame file itself is not blinded: it sits
+beside the labels and lists each member's band and provenance, so the guarantee is that this tool does
+not show them, not that the adjudicator could not have looked.
 
 The rendered text is built by calling the gate's helpers in the gate's order --
 ``triage.diff_body``, then ``generated.project_residue_first`` for a fingerprint carrying a live
@@ -73,6 +75,7 @@ from divergulent.classify import generated
 from divergulent.classify import injection
 from divergulent.classify import measure
 from divergulent.classify import risk
+from divergulent.classify import terminal
 from divergulent.classify import triage
 
 AXES = ('fixes_security', 'alters_mechanism')
@@ -176,11 +179,14 @@ def gate_diff(patch_text: str, mark_files: list[dict] | None = None) -> GateDiff
 def render_item(shown: GateDiff, *, position: int, total: int, fingerprint: str) -> str:
     """The full screen for one item: a position, the fingerprint, and the gate's diff text.
 
+    The text is escaped for the terminal at this point only: ``GateDiff.text`` stays the gate's exact
+    bytes, but a hostile body must not repaint or hide part of what is being labelled.
+
     The position is the member's place in the frame rather than a count of what this session has
     asked, so a re-adjudicated item renders exactly as it did the first time.
     """
     head = 'item %d of %d    %s    %d chars shown' % (position, total, fingerprint, shown.shown_chars)
-    return '%s\n%s\n%s\n\n%s' % (_RULE, head, _RULE, shown.text)
+    return terminal.sanitise('%s\n%s\n%s\n\n%s' % (_RULE, head, _RULE, shown.text))
 
 
 def load_frame(path: str) -> dict:
@@ -358,7 +364,8 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
                   % (position, len(members), type(exc).__name__), file=sys.stderr)
             tally['unreadable'] += 1
             continue
-        entry.pop('unreadable', None)
+        if entry.pop('unreadable', None) is not None:
+            save_labels(output, state)
         mark = marks.get(fingerprint)
         shown = gate_diff(patch_text, mark['files'] if mark else None)
 

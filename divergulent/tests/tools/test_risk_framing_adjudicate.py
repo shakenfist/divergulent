@@ -402,6 +402,17 @@ class ResumeTestCase(AdjudicateTestCase):
         self.assertEqual({_ALPHA: 1, _BRAVO: 1}, self._passes())
         self.assertNotIn('unreadable', self._labels()[_ALPHA])
 
+    def test_a_repaired_body_that_is_then_skipped_no_longer_carries_unreadable(self):
+        path = self._body_path(_patch('alpha'))
+        os.unlink(path)
+        self._run(_ANSWERS)
+        self.assertIn('unreadable', self._labels()[_ALPHA])
+
+        self._write_body(_patch('alpha'))
+        self._run(['s'])
+
+        self.assertNotIn('unreadable', self._labels()[_ALPHA])
+
     def test_a_label_file_from_another_frame_is_refused(self):
         self._run(_ANSWERS * 2)
         with open(self.output, 'rb') as handle:
@@ -465,6 +476,16 @@ class GateInputTestCase(AdjudicateTestCase):
     def _shown(self, patch_text):
         self._write_frame({_ALPHA: patch_text})
         return self._run(_ANSWERS).screens[0]
+
+    def test_terminal_control_characters_in_a_body_are_escaped_on_screen(self):
+        hostile = 'Description: x\n\n' + _hunk('src/parser.c', ['+    /* \x1b[2J\rhidden \u202e\u200b */'])
+        shown = self._shown(hostile)
+
+        for raw in ('\x1b', '\r', '\u202e', '\u200b'):
+            self.assertNotIn(raw, shown)
+        self.assertIn('<U+001B>', shown)
+        # The gate-identical text is untouched; only the rendering is escaped.
+        self.assertIn('\x1b', adjudicate.gate_diff(hostile).text)
 
     def test_an_unmarked_body(self):
         patch_text = _patch('alpha')
