@@ -6,6 +6,7 @@ pass-through, and keyword-precedence edge cases.
 """
 import testtools
 
+from divergulent.classify import claim as claim_mod
 from divergulent.classify.claim import Claim, extract_claim, CLAIM_RULE_VERSION
 from divergulent.dep3 import PatchClass
 
@@ -230,6 +231,20 @@ class CVEExtractionTestCase(testtools.TestCase):
         text = _patch('Description: fixes CVE-2024-0001 and CVE-2024-0002\nForwarded: no\n')
         claim = extract_claim('fix.patch', text)
         self.assertEqual(['CVE-2024-0001', 'CVE-2024-0002'], claim.cves)
+
+    def test_cve_count_is_capped(self):
+        # The header is author-controlled, and every id extracted becomes a
+        # Security Tracker query and can land in a stored reason string.
+        many = ' '.join('CVE-2024-%04d' % n for n in range(200))
+        claim = extract_claim('fix.patch', _patch('Description: %s\nForwarded: no\n' % many))
+        self.assertEqual(claim_mod.MAX_CVES_PER_HEADER, len(claim.cves))
+
+    def test_an_absurdly_long_digit_run_is_not_a_cve(self):
+        # The pattern's digit run was open-ended, so a header could declare an
+        # arbitrarily long "CVE" id.
+        text = _patch('Description: fix CVE-2024-%s\nForwarded: no\n' % ('1' * 400))
+        claim = extract_claim('fix.patch', text)
+        self.assertEqual([], claim.cves)
 
     def test_duplicate_cves_deduped(self):
         text = _patch(

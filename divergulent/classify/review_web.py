@@ -1154,8 +1154,13 @@ than a line-by-line read.</p>
     &middot; forwarding: {{ ctx.claim_forwarded }}
     &middot; last updated: <b>{{ ctx.claim_date or 'no date in header' }}</b>
     {% if ctx.claim_bugs %}&middot; bugs:
+      {# The href comes from a DEP-3 Bug-* header the patch author wrote. Showing
+         the tracker name as the link text left the reviewer reading 'Debian'
+         over a link to wherever the author chose, so the URL is its own text:
+         autoescaping stops a breakout, but only the visible target stops a
+         reviewer being told the wrong destination. #}
       {% for b in ctx.claim_bugs %}{%
-        if b.ref.startswith('http') %}<a href="{{ b.ref }}">{{ b.tracker }}</a>{%
+        if b.ref.startswith(('http://', 'https://')) %}{{ b.tracker }}:<a href="{{ b.ref }}">{{ b.ref }}</a>{%
         else %}{{ b.tracker }}:{{ b.ref }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
     {% endif %}
     {% if ctx.claim_cves %}&middot; CVEs: {{ ctx.claim_cves | join(', ') }}{% endif %}

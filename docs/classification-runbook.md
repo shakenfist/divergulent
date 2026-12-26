@@ -122,6 +122,20 @@ presence**: `record` looks for the file and skips the corresponding pass
 if it is not there, so an operator who never runs them gets exactly the
 old behaviour.
 
+Each download is bounded (`classify/fetch.py`): the stream is refused past
+a per-source ceiling sized against the real artifact (128 MB for the
+tracker JSON, 64 MB for `by_inst` and for the compressed BTS index, which
+is refused again past 256 MB *decompressed*), and a refusal removes the
+partial file rather than leaving something that would parse short. `--url`
+accepts `http`, `https` and `file` and nothing else (a redirect into any
+other scheme is refused too), so a mirrored export on disk still works. The
+two are not equal trust decisions: the BTS index is negative evidence, but a
+forged Security Tracker row can settle a category, so the default HTTPS origin
+is the control there and a hand-mirrored tracker export is the stronger choice. If a pull starts refusing because an artifact has
+genuinely outgrown its ceiling, raise that constant in the module rather
+than working around it — the ceiling is a statement about the artifact's
+size, and growing past it is worth noticing once.
+
 Cadence, honestly:
 
 - `bts` — no more than weekly. The index it downloads is rebuilt by CI
@@ -294,6 +308,17 @@ Both record byte-identical verdicts against the same ledger, so they are
 interchangeable; pick whichever suits the session. Human verdicts are
 signed with Sigstore and top the precedence order — nothing outranks
 them.
+
+**Your Sigstore identity becomes public.** Signing binds the decision to
+the OIDC identity you authenticated with — an email address — and that
+address is stored in the decision row's `signed_by`, exported to JSONL,
+and committed to the *public* `shakenfist/divergulent-reviews`
+repository. That is the point of it: a human verdict outranks every other
+tier, so it carries who stood behind it. It does **not** reach the
+published classification bundle, so a client reading a verdict never
+sees it. Choose the identity you are willing to have in a public git
+history before the first signature, because superseding a decision does
+not remove the row that carried it.
 
 - `review` drains the priority queue in the terminal, `--limit`
   defaulting to 10, and authenticates to Sigstore **once** per session.

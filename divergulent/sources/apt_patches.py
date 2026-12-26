@@ -13,17 +13,20 @@ from __future__ import annotations
 
 import email.utils
 import glob
+import hashlib
 import http.client
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from debian import deb822  # type: ignore[import-untyped]
 
@@ -35,6 +38,10 @@ from divergulent.sources.debian_patches import (
 _PATCHES_PREFIX = 'debian/patches/'
 
 _FETCH_TIMEOUT = 30
+# Read size for digest verification. The packaging files are small (a .dsc is a
+# few KB, a .debian.tar.* a few MB), so this is about not reading a surprising
+# one whole rather than about throughput.
+_HASH_CHUNK_BYTES = 256 * 1024
 
 
 def _run(args: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
@@ -47,28 +54,78 @@ def deb_src_available(run: Callable[..., subprocess.CompletedProcess] = _run) ->
     return result.returncode == 0 and 'Sources' in result.stdout
 
 
+@dataclass(frozen=True)
+class _SourceFile:
+    '''One file apt named, with the integrity data apt named it with.
+
+    ``size`` and ``sha256`` come from the ``Sources`` index, which apt has
+    already authenticated against the archive signature; they are ``None`` only
+    when a line does not carry them (see :func:`_source_uris`).
+    '''
+
+    url: str
+    size: int | None
+    sha256: str | None
+
+
+def _parse_uri_line(line: str) -> _SourceFile | None:
+    '''Parse one ``--print-uris`` line into a :class:`_SourceFile`, or None.
+
+    The line is ``'<url>' <filename> <size> <SHA256:hex>``. Only the URL is
+    required: a mirror or an apt version that names a different digest (or
+    none) still yields a fetchable file, just an unverifiable one, which is
+    strictly what we had before this parsed anything at all.
+    '''
+    line = line.strip()
+    if not line.startswith("'"):
+        return None
+    parts = line.split("'")
+    if len(parts) < 3:
+        return None
+    url = parts[1]
+    if not url:
+        return None
+    fields = parts[2].split()
+    size = sha256 = None
+    if len(fields) >= 2:
+        try:
+            size = int(fields[1])
+        except ValueError:
+            size = None
+    for field in fields[2:]:
+        if field.lower().startswith('sha256:'):
+            sha256 = field.split(':', 1)[1].lower()
+            break
+    return _SourceFile(url=url, size=size, sha256=sha256)
+
+
 def _source_uris(source_package: str, version: str,
-                 run: Callable[..., subprocess.CompletedProcess] = _run) -> tuple[str | None, str | None]:
-    '''Resolve the (.dsc, .debian.tar.*) mirror URLs for a source version.
+                 run: Callable[..., subprocess.CompletedProcess] = _run
+                 ) -> tuple[_SourceFile | None, _SourceFile | None]:
+    '''Resolve the (.dsc, .debian.tar.*) mirror files for a source version.
 
     Uses ``apt-get source --print-uris`` (the user's configured mirror) without
     downloading, so we can fetch only the small packaging files and skip the
     potentially huge .orig tarball. Returns (None, None) if it cannot resolve.
+
+    Each line carries the size and SHA256 from the ``Sources`` index alongside
+    the URL, and those are kept: the mirror is plain HTTP by default, so they
+    are the only thing that makes the download something better than whatever
+    answered. See :func:`_verify_download`.
     '''
     result = run(['apt-get', 'source', '--print-uris', '--only-source', '%s=%s' % (source_package, version)])
     if result.returncode != 0:
         return None, None
-    dsc_url = debian_url = None
+    dsc = debian = None
     for line in result.stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("'"):
+        entry = _parse_uri_line(line)
+        if entry is None:
             continue
-        url = line.split("'")[1]
-        if url.endswith('.dsc'):
-            dsc_url = url
-        elif '.debian.tar.' in url:
-            debian_url = url
-    return dsc_url, debian_url
+        if entry.url.endswith('.dsc'):
+            dsc = entry
+        elif '.debian.tar.' in entry.url:
+            debian = entry
+    return dsc, debian
 
 
 class _KeepAliveFetcher:
@@ -209,6 +266,40 @@ def _fetch_file(url: str, dest_path: str) -> None:
     _FETCHER.fetch(url, dest_path)
 
 
+class DownloadVerificationError(ValueError):
+    '''A downloaded file did not match the size or digest apt gave for it.'''
+
+
+def _verify_download(path: str, entry: _SourceFile) -> None:
+    '''Check a downloaded file against the size and digest apt gave for it.
+
+    Raises :class:`DownloadVerificationError` on a mismatch, which the corpus crawl records as
+    a package-row fetch error (and retries on resume) rather than carrying the
+    body into the content-addressed store. Verifies whatever apt provided: a
+    line with no SHA256 leaves the file unverified, which is what every
+    download was before this check existed, rather than a refusal that would
+    turn an unusual-but-honest mirror into an unusable one.
+
+    Size is checked first because it is free and it is what a truncated
+    transfer trips; the digest is what a substituted body trips.
+    '''
+    if entry.size is not None:
+        actual_size = os.path.getsize(path)
+        if actual_size != entry.size:
+            raise DownloadVerificationError('%s is %d bytes, apt said %d'
+                                            % (os.path.basename(path), actual_size, entry.size))
+    if entry.sha256 is None:
+        return
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b''):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    if actual != entry.sha256:
+        raise DownloadVerificationError('%s has sha256 %s, apt said %s'
+                                        % (os.path.basename(path), actual, entry.sha256))
+
+
 def _download_source(source_package: str, version: str, dest_dir: str,
                      run: Callable[..., subprocess.CompletedProcess] = _run,
                      fetch: Callable[[str, str], None] = _fetch_file) -> bool:
@@ -216,13 +307,22 @@ def _download_source(source_package: str, version: str, dest_dir: str,
 
     Deliberately skips the .orig tarball: we only need the packaging to read
     debian/patches, and downloading upstream source per package would be huge.
+
+    Each file is verified against the size and digest from apt's authenticated
+    ``Sources`` index before the caller reads it (:func:`_verify_download`); a
+    mismatch raises rather than returning False, because "apt could not resolve
+    this package" and "the mirror served something else" are not the same
+    answer and must not read the same in the manifest.
     '''
-    dsc_url, debian_url = _source_uris(source_package, version, run=run)
-    if dsc_url is None:
+    dsc, debian = _source_uris(source_package, version, run=run)
+    if dsc is None:
         return False
-    fetch(dsc_url, os.path.join(dest_dir, os.path.basename(dsc_url)))
-    if debian_url is not None:
-        fetch(debian_url, os.path.join(dest_dir, os.path.basename(debian_url)))
+    for entry in (dsc, debian):
+        if entry is None:
+            continue
+        path = os.path.join(dest_dir, os.path.basename(entry.url))
+        fetch(entry.url, path)
+        _verify_download(path, entry)
     return True
 
 
@@ -436,8 +536,21 @@ class AptSourcePatches:
         return self._available()
 
     def details(self, source_package: str, version: str) -> PackagePatches:
-        '''Return per-patch detail for an installed source package version.'''
-        source_format, texts = fetch_patch_texts(source_package, version, download=self._download)
+        '''Return per-patch detail for an installed source package version.
+
+        A download that fails verification reads as UNKNOWN here rather than
+        propagating: a client ``--classify`` run walks every installed source,
+        and one mirror-side mismatch must not end the run with a traceback. The
+        curation corpus takes the opposite path on purpose -- it calls
+        ``fetch_source_details`` directly, so the mismatch reaches its manifest
+        as a recorded fetch error and is retried on resume.
+        '''
+        try:
+            source_format, texts = fetch_patch_texts(source_package, version, download=self._download)
+        except DownloadVerificationError as error:
+            print('divergulent: %s %s: refusing the download: %s'
+                  % (source_package, version, error), file=sys.stderr)
+            return PackagePatches(source_package, version, None, DivergenceState.UNKNOWN, [])
 
         if texts is None:
             if source_format is None:

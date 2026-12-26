@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 from collections import Counter, defaultdict
@@ -178,13 +179,23 @@ def _latest_package_rows(rows) -> list[dict]:
     return list(latest.values())
 
 
+_SHA256_RE = re.compile(r'[0-9a-f]{64}')
+
+
 def read_body(corpus_dir: str, sha: str) -> str:
     """Read a raw patch body from the content-addressed store by its sha256.
 
     A small public reader over the corpus' content-addressed scheme so callers
     do not reach into ``corpus._body_path`` (private). Mirrors how the corpus
     lays bodies down under ``bodies/<sha[:2]>/<sha>``.
+
+    ``sha`` becomes two path components, so it is required to BE a sha256 rather
+    than assumed to be one: in practice every caller passes a fingerprint read
+    from the index, but a reader whose argument is a path component should say
+    what it accepts.
     """
+    if not _SHA256_RE.fullmatch(sha):
+        raise ValueError('not a sha256: %r' % sha)
     path = os.path.join(corpus_dir, 'bodies', sha[:2], sha)
     with open(path, encoding='utf-8') as handle:
         return handle.read()

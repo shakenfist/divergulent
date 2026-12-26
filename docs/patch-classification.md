@@ -20,7 +20,14 @@ connection reuse so a bulk crawl resolves DNS ~once per worker, not per file; it
 also records each package's `debian/changelog` last-upload date and its one-line
 `debian/control` description synopsis from the same `.debian.tar.*`, surfaced as
 package age and a description line in review); `fingerprint.py`/`measure.py`
-deduplicate and count (the index gains a `package` table carrying both). The first crawl measured
+deduplicate and count (the index gains a `package` table carrying both).
+Every download is checked against the size and SHA256 that
+`apt-get source --print-uris` reports from the authenticated `Sources`
+index, since the mirror itself is plain HTTP by default: a mismatch is
+refused, recorded in `packages.jsonl` as a `fetch-error:` package row, and
+retried on resume, so a substituted body never reaches the content-addressed
+store. On the client's `--classify` path the same refusal reads as UNKNOWN
+for that package and the run continues. The first crawl measured
 ≈61.5k carried patches → 60,640 distinct (dedup 1.02x), with 99.2% of
 distinct patches appearing in exactly one package: carried patches are
 overwhelmingly bespoke, so classification leverage must come from category

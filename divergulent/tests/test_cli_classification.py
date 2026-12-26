@@ -294,6 +294,57 @@ class PullClassificationTestCase(testtools.TestCase):
         self.assertEqual(data, captured['artifact'])
 
 
+class VerifyBeforeDecompressTestCase(testtools.TestCase):
+    """The signature is checked over the raw bytes, before anything expands them.
+
+    gzip.decompress expands to whatever the sender chose; HttpClient bounds the
+    COMPRESSED download at 64 MB, which bounds nothing about the expansion. The
+    order is the fix: a bundle that fails its signature is never parsed.
+    """
+
+    def _refusing_pull(self, argv, *, release='trixie'):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # A small gzip member that expands to 64 MB -- parsing it is the thing
+        # that must not happen.
+        import gzip as _gzip
+        data = _gzip.compress(b'\0' * (64 * 1024 * 1024))
+        self.assertLess(len(data), 256 * 1024)
+        parsed = []
+
+        class FakeHttp:
+            def get_bytes(self, url):
+                if url.endswith('.json.gz'):
+                    return data
+                if url.endswith(verify.SIGNATURE_SUFFIX):
+                    return b'{"signature": "forged"}'
+                return None
+
+        def refuse(artifact, signature, **kwargs):
+            return verify.SignatureResult(verify.SignatureStatus.FAILED, 'not signed by the builder')
+
+        def spy_loads(raw):
+            parsed.append(len(raw))
+            raise AssertionError('the bundle was decompressed before its signature was checked')
+
+        err = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch('divergulent.cli._detect_release', return_value=release))
+            stack.enter_context(mock.patch('divergulent.cli._http_client', return_value=FakeHttp()))
+            stack.enter_context(mock.patch('divergulent.cli.default_cache_dir', return_value=tmp.name))
+            stack.enter_context(mock.patch('divergulent.verify.verify_signature', refuse))
+            stack.enter_context(mock.patch.object(cb, 'loads', spy_loads))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            rc = cli.main(argv)
+        return rc, parsed, err.getvalue()
+
+    def test_a_badly_signed_bundle_is_never_parsed(self):
+        rc, parsed, err = self._refusing_pull(['cache', 'pull-classification'])
+        self.assertEqual(1, rc)
+        self.assertEqual([], parsed)
+        self.assertIn('verification failed', err)
+
+
 def _dump(bundle):
     """A ClassificationBundle as gzipped-JSON bytes (what the wire carries)."""
     import gzip

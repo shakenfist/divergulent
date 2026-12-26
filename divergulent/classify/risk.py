@@ -29,12 +29,17 @@ from divergulent.classify import injection as injection_mod
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import measure
 from divergulent.classify import reviewability as reviewability_mod
-from divergulent.classify import triage as triage_mod
-from divergulent.classify.triage import Usage
+from divergulent.classify.usage import Usage
 
-# ``triage_driver`` is imported LAZILY (inside the functions that need it):
-# ``triage_driver`` imports this module for the risk-aware work-list ordering, so
-# a module-level import here would be a cycle.
+# ``triage`` and ``triage_driver`` are imported LAZILY (inside the functions that
+# need them), for two different reasons. ``triage_driver`` imports this module for
+# the risk-aware work-list ordering, so a module-level import would be a cycle.
+# ``triage`` is the LLM tier and reaches a subprocess backend; the client CLI
+# imports ``classification_bundle``, which imports this module to read risk
+# levels out of the ledger, so a module-level import here would put the triage
+# module on every client's import path and break the invariant ``triage.py``
+# states about itself. ``Usage`` is the one name needed at class-definition time,
+# and it lives in the ``usage`` leaf for exactly that reason.
 
 # ---------------------------------------------------------------------------
 # Versioned constants -- the ledger keys the observation on (model,
@@ -180,6 +185,8 @@ def _parse_risk(text: str) -> tuple[str, str]:
     ``none``) with a noted reason -- a patch the gate could not score is routed
     for review, never silently buried.
     """
+    from divergulent.classify import triage as triage_mod
+
     data = triage_mod._first_json_object(text)
     if data is None:
         return (_PARSE_FAILURE_LEVEL, 'gate response had no usable JSON object; routed for review')
@@ -231,6 +238,8 @@ def score_risk(patch_text: str, *, call, model: str = DEFAULT_RISK_MODEL,
     # clamped down to it; the default 40,000 is far below either way.
     if max_diff_chars <= 0 or max_diff_chars > injection_mod.MAX_SCAN_CHARS:
         max_diff_chars = injection_mod.MAX_SCAN_CHARS
+
+    from divergulent.classify import triage as triage_mod
 
     body = triage_mod.diff_body(patch_text)
     projection = None
@@ -766,6 +775,8 @@ def main(argv=None) -> int:
                              'current score was read off a truncated generated head (supersedes, '
                              'never deletes)')
     args = parser.parse_args(argv)
+
+    from divergulent.classify import triage as triage_mod
 
     index_path = args.index or os.path.join(args.corpus_dir, 'fingerprints.sqlite')
     conn = ledger_mod.open_ledger(args.ledger)

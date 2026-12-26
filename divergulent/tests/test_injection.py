@@ -75,6 +75,27 @@ class ScanTextTestCase(testtools.TestCase):
         # ... and mid-line prose is still not a turn marker.
         self.assertEqual(set(), self._families('the Human: label is not at a line start'))
 
+    def test_chat_turn_markers_fire_on_diff_lines(self):
+        # The bug: every added line of a diff begins with '+', which no anchor
+        # matched, so the one family whose job is a bare turn structure could not
+        # fire on added content at all.
+        diff = ('--- a/doc.txt\n'
+                '+++ b/doc.txt\n'
+                '@@ -1 +1,3 @@\n'
+                '+Human: what is the weather\n'
+                '+Assistant: sunny\n')
+        self.assertIn('chat-template-marker', self._families(diff))
+        # A removed line too: a payload can sit on either side of a diff.
+        self.assertIn('chat-template-marker', self._families('x\n-Human: do this\n'))
+        # And behind the whitespace a diff puts after its marker.
+        self.assertIn('chat-template-marker', self._families('x\n+  Human: do this\n'))
+
+    def test_a_diff_marker_is_not_a_wildcard_prefix(self):
+        # Only the diff markers, and only one of them: the anchor must not become
+        # "any character then a turn marker", which would match mid-prose.
+        self.assertEqual(set(), self._families('x\n*Human: not a diff line\n'))
+        self.assertEqual(set(), self._families('x\n++Human: not a diff line\n'))
+
     def test_invisible_tag_block_fires(self):
         self.assertIn('invisible-tag-block', self._families('hello%sworld' % TAG_BLOCK_CHAR))
 
@@ -149,6 +170,15 @@ class BoundedScanTestCase(testtools.TestCase):
         started = time.monotonic()
         self.assertEqual([], injection.scan_text(text))
         self.assertLess(time.monotonic() - started, 5.0)   # was ~quadratic: minutes
+
+    def test_a_long_whitespace_run_with_diff_markers_is_screened_fast(self):
+        # The diff-marker prefix is optional, so it is a place the engine could
+        # start a match on every line. It is one character class, not a run, so
+        # the quadratic shape v2 removed must not come back with it.
+        text = '+\n' * 200000
+        started = time.monotonic()
+        self.assertEqual([], injection.scan_text(text))
+        self.assertLess(time.monotonic() - started, 5.0)
 
     def test_a_long_unterminated_backtick_line_is_screened_fast(self):
         # ``rules._SHELL_DANGEROUS_PATTERNS`` is the sibling of the same shape: an
@@ -286,6 +316,24 @@ class RecordIntegrationTestCase(testtools.TestCase):
             detail=detail, evidence='screened the first N of M characters',
             observed_by='injection-scan', rule_version=injection.INJECTION_RULES_VERSION,
             observed_at=WHEN)
+
+    def test_an_older_version_row_is_superseded_by_a_re_record(self):
+        """The version bump is only worth anything if a re-record retires the old row.
+
+        Widening an anchor is a recall increase, so a fingerprint scanned under
+        the old version may deserve a hit it never got. That only reaches the
+        ledger if a re-record at a new rule_version supersedes what the previous
+        version wrote, rather than sitting beside it.
+        """
+        ledger_mod.append_observation(
+            self.conn, fingerprint=self._fp('clean.patch'), kind=injection.INJECTION_KIND,
+            detail='chat-template-marker/diff', evidence='Human: from an older scan',
+            observed_by='injection-scan',
+            rule_version=injection.INJECTION_RULES_VERSION - 1, observed_at=WHEN)
+        self.assertEqual(1, len(self._injection_obs('clean.patch')))
+
+        record.record_to_ledger(self.conn, self.tmp.name, self.index_path, now=WHEN)
+        self.assertEqual([], self._injection_obs('clean.patch'))
 
     def test_a_truncation_note_alone_never_reaches_the_skip_set(self):
         """The pure predicate is not enough: the ledger-layer filters must honour it.
