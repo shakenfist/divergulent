@@ -82,9 +82,10 @@ def read_population(path: str) -> tuple[dict[str, str], dict[str, str]]:
 def read_ledger(path: str) -> tuple[dict[str, str], dict[str, str], dict]:
     """``(bands, provenance, pin)`` from one consistent view of the ledger.
 
-    One read transaction covers all three, so the recorded counts describe the rows the strata
-    came from. It holds a shared lock which makes a concurrent writer wait, so nothing slow
-    belongs inside it.
+    One deferred read transaction gives all three reads a single consistent snapshot of the live
+    rows, so the recorded counts describe the rows the strata came from. Nothing slow belongs
+    inside it: the corpus ledger is in rollback-journal mode, where this read blocks the gate's
+    writer for as long as the transaction is open.
     """
     with _connect_read_only(path) as conn:
         conn.execute('BEGIN')
@@ -158,8 +159,10 @@ def draw(representatives: dict[str, str], bands: dict[str, str], provenance: dic
     for band, source in _STRATA:
         pool = pools[(band, source)]
         target = target_for(band, source, per_stratum, overrides)
-        random.seed('%d/%s/%s' % (seed, band, source))
-        picked = random.sample(pool, len(pool))[:target]
+        if target < 0:
+            raise ValueError('negative target for %s/%s: %d' % (band, source, target))
+        rng = random.Random('%d/%s/%s' % (seed, band, source))
+        picked = rng.sample(pool, len(pool))[:target]
         probability = len(picked) / len(pool) if pool else None
         strata.append({
             'band': band,
@@ -197,6 +200,7 @@ def build_frame(corpus_dir: str, per_stratum: int, overrides: list[tuple[str, st
         'bts_snapshot_date': read_snapshot_date(bts_path, 'bts_meta'),
         'fingerprint_index_meta': index_meta,
         'seed': seed,
+        'python_version': '%d.%d' % sys.version_info[:2],
         'stratum_populations': {'%s/%s' % (s['band'], s['provenance']): s['population'] for s in strata},
     })
     return {
@@ -227,13 +231,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('corpus_dir', help='corpus directory holding %s' % ', '.join(_DATABASES))
     parser.add_argument('--output', required=True, help='write the sampling frame as JSON to this path')
-    parser.add_argument('--per-stratum', type=int, required=True, help='number to draw from each stratum')
+    parser.add_argument('--per-stratum', type=int, required=True,
+                        help='number to draw from each stratum (at least 1)')
     parser.add_argument('--target', type=parse_target, action='append', default=[], metavar='BAND/PROVENANCE=N',
                         help="override --per-stratum for matching strata; '*' matches any; repeatable")
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help='sampling seed (default: %(default)s)')
     args = parser.parse_args(argv)
-    if args.per_stratum < 0:
-        print('error: --per-stratum must not be negative', file=sys.stderr)
+    if args.per_stratum < 1:
+        print('error: --per-stratum must be at least 1', file=sys.stderr)
         return 2
 
     for name in _DATABASES:

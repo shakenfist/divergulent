@@ -240,13 +240,16 @@ class ResumeTestCase(AdjudicateTestCase):
         self.assertEqual({_ALPHA: 2}, self._passes())
         self.assertEqual(1, len(second.screens))
 
-    def test_naming_a_member_twice_asks_for_two_further_passes(self):
+    def test_naming_a_member_twice_takes_two_runs_not_two_back_to_back_passes(self):
         self._run(_ANSWERS * 2)
         flags = ('--readjudicate', _ALPHA, '--readjudicate', _ALPHA)
 
-        second = self._run(_ANSWERS * 2, *flags)
+        second = self._run(_ANSWERS, *flags)
+        self.assertEqual(_QUESTIONS_PER_ITEM, len(second.prompts))
+        self.assertEqual({_ALPHA: 2, _BRAVO: 1}, self._passes())
 
-        self.assertEqual(2 * _QUESTIONS_PER_ITEM, len(second.prompts))
+        third = self._run(_ANSWERS, *flags)
+        self.assertEqual(_QUESTIONS_PER_ITEM, len(third.prompts))
         self.assertEqual({_ALPHA: 3, _BRAVO: 1}, self._passes())
         self.assertEqual([], self._run([], *flags).prompts)
 
@@ -289,10 +292,14 @@ class ResumeTestCase(AdjudicateTestCase):
 
             self.assertIn('body unreadable', session.stderr.getvalue(), damage)
             self.assertEqual({_ALPHA: 0, _BRAVO: 1}, self._passes(), damage)
+            # Why it carries no label, so step 1f can tell this exclusion from an unreached one.
+            self.assertIn(self._labels()[_ALPHA]['unreadable'],
+                          ('FileNotFoundError', 'UnicodeDecodeError'), damage)
 
         self._write_body(_patch('alpha'))
         self._run(_ANSWERS)
         self.assertEqual({_ALPHA: 1, _BRAVO: 1}, self._passes())
+        self.assertNotIn('unreadable', self._labels()[_ALPHA])
 
     def test_a_label_file_from_another_frame_is_refused(self):
         self._run(_ANSWERS * 2)
@@ -406,3 +413,18 @@ class BlindingTestCase(AdjudicateTestCase):
             self.assertIn('char alpha[64]', shown)
             for secret in (level, category, reasoning, provenance, advisory, package, patch_name, band):
                 self.assertNotIn(secret.lower(), shown)
+
+
+class TallyTestCase(AdjudicateTestCase):
+
+    def test_a_label_left_by_an_earlier_draw_is_not_counted_against_this_frame(self):
+        """Re-drawing smaller keeps the dropped member's label on disk -- step 1f needs it -- but
+        the session must not report more labels than the frame it ran against has members."""
+        self._write_frame({_ALPHA: _patch('alpha'), _BRAVO: _patch('bravo')})
+        self._run(_ANSWERS * 2)
+
+        self._write_frame({_ALPHA: _patch('alpha')})
+        session = self._run([])
+
+        self.assertEqual({_ALPHA: 1, _BRAVO: 1}, self._passes())
+        self.assertIn('1 of 1 frame members now carry a label', session.stdout.getvalue())

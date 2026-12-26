@@ -4,11 +4,16 @@ All offline: a tiny fixture corpus (the fingerprint index, the ledger and the tw
 indices) is built in a tempdir per test. ``sample.py`` is loaded via ``importlib`` (no
 subprocess) since it lives under ``tools/``, not the importable ``divergulent`` package.
 """
+import argparse
+import contextlib
 import datetime
 import importlib.util
+import io
+import json
 import os
 import random
 import sqlite3
+import sys
 import tempfile
 
 import testtools
@@ -143,6 +148,27 @@ class ReproducibilityTestCase(SampleTestCase):
         self.assertEqual(first['members'], second['members'])
         self.assertEqual(first['strata'], second['strata'])
 
+    def test_a_larger_draw_contains_every_member_of_a_smaller_one(self):
+        corpus_dir = self._build_corpus()
+
+        small = sample.build_frame(corpus_dir, 2, seed=11)
+        large = sample.build_frame(corpus_dir, 5, seed=11)
+
+        small_members = {m['fingerprint']: m['representative_sha256'] for m in small['members']}
+        large_members = {m['fingerprint']: m['representative_sha256'] for m in large['members']}
+        self.assertTrue(small_members)
+        self.assertLess(len(small_members), len(large_members))
+        self.assertEqual(small_members, {f: large_members[f] for f in small_members})
+
+    def test_sampling_leaves_the_global_generator_alone(self):
+        random.seed(5)
+        expected = random.random()
+        random.seed(5)
+
+        sample.build_frame(self._build_corpus(), 3, seed=11)
+
+        self.assertEqual(expected, random.random())
+
     def test_a_different_seed_gives_a_different_sample(self):
         corpus_dir = self._build_corpus()
 
@@ -244,6 +270,7 @@ class PinTestCase(SampleTestCase):
         self.assertEqual(_BTS_DATE, pin['bts_snapshot_date'])
         self.assertEqual(_INDEX_META, pin['fingerprint_index_meta'])
         self.assertEqual(42, pin['seed'])
+        self.assertEqual('%d.%d' % sys.version_info[:2], pin['python_version'])
 
 
 class GateIndependenceTestCase(SampleTestCase):
@@ -282,3 +309,111 @@ class GateIndependenceTestCase(SampleTestCase):
         conn.execute('DELETE FROM observation WHERE kind = ?', (risk.RISK_KIND,))
         conn.commit()
         self.assertEqual(baseline, self._selection(corpus_dir), 'after removing gate levels')
+
+
+class TargetParsingTestCase(testtools.TestCase):
+    """``--target`` is how step 1f allocates the real budget, so its grammar is pinned here."""
+
+    def test_a_target_names_a_band_a_provenance_and_a_count(self):
+        self.assertEqual(('large', 'cve-confirmed', 40),
+                         sample.parse_target('large/cve-confirmed=40'))
+
+    def test_either_half_may_be_a_wildcard(self):
+        self.assertEqual(('*', 'cve-confirmed', 12), sample.parse_target('*/cve-confirmed=12'))
+        self.assertEqual(('oversized', '*', 0), sample.parse_target('oversized/*=0'))
+        self.assertEqual(('*', '*', 3), sample.parse_target('*/*=3'))
+
+    def test_a_malformed_target_is_refused(self):
+        for value in ('large/cve-confirmed', 'large=40', 'large/cve-confirmed=x',
+                      '/cve-confirmed=40', 'large/=40', 'large/cve-confirmed=-1', ''):
+            self.assertRaises(argparse.ArgumentTypeError, sample.parse_target, value)
+
+    def test_an_unknown_band_or_provenance_is_refused(self):
+        self.assertRaises(argparse.ArgumentTypeError, sample.parse_target, 'huge/cve-confirmed=1')
+        self.assertRaises(argparse.ArgumentTypeError, sample.parse_target, 'large/cve-maybe=1')
+
+    def test_the_last_matching_target_wins(self):
+        overrides = [('*', '*', 1), ('large', '*', 2), ('large', 'cve-confirmed', 3)]
+
+        self.assertEqual(3, sample.target_for('large', 'cve-confirmed', 9, overrides))
+        self.assertEqual(2, sample.target_for('large', 'none', 9, overrides))
+        self.assertEqual(1, sample.target_for('normal', 'none', 9, overrides))
+
+    def test_no_target_leaves_the_per_stratum_default(self):
+        self.assertEqual(9, sample.target_for('normal', 'none', 9, []))
+
+
+class SampleCliTestCase(SampleTestCase):
+
+    def _main(self, *argv):
+        """``main`` with the streams captured. argparse exits rather than returning, so a
+        rejected argument and a refused corpus both arrive here as the same status."""
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                status = sample.main(list(argv))
+            except SystemExit as exc:
+                status = exc.code
+        return status, stderr.getvalue()
+
+    def test_a_missing_database_is_refused_without_writing_a_frame(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        output = os.path.join(tempdir.name, 'frame.json')
+
+        status, stderr = self._main(tempdir.name, '--output', output, '--per-stratum', '1')
+
+        self.assertEqual(2, status)
+        self.assertIn('not found', stderr)
+        self.assertFalse(os.path.exists(output))
+
+    def test_a_non_positive_per_stratum_is_refused(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'frame.json')
+
+        for value in ('0', '-1'):
+            status, _ = self._main(corpus_dir, '--output', output, '--per-stratum', value)
+            self.assertEqual(2, status)
+            self.assertFalse(os.path.exists(output))
+
+    def test_a_negative_target_can_never_reach_the_draw(self):
+        corpus_dir = self._build_corpus()
+
+        self.assertRaises(ValueError, sample.build_frame, corpus_dir, 2, [('*', '*', -1)])
+
+    def test_a_drawn_frame_is_written_as_json(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'frame.json')
+
+        status, _ = self._main(corpus_dir, '--output', output, '--per-stratum', '2',
+                               '--target', '*/cve-confirmed=1')
+
+        self.assertEqual(0, status)
+        with open(output, encoding='utf-8') as handle:
+            frame = json.load(handle)
+        self.assertEqual(['*/cve-confirmed=1'], frame['allocation']['overrides'])
+        self.assertEqual(1, self._strata(frame)[('normal', 'cve-confirmed')]['drawn'])
+
+
+class NestingTestCase(testtools.TestCase):
+    """``draw`` over one stratum big enough to tell a nesting draw from an accidental one.
+
+    Nesting comes from permuting the whole pool once and truncating, which holds for every pool
+    size and seed. Drawing ``k`` directly instead would agree with it for most of them -- including
+    every group in the small fixture above -- so this pins the arithmetic at a pool of 25 under
+    seed 18, where the two disagree: 3 of 25 is then not a subset of 8 of 25. The real corpus has
+    a 25-member stratum.
+    """
+
+    def _draw(self, per_stratum, seed=18):
+        representatives = {'fp-%03d' % index: 'sha-%03d' % index for index in range(25)}
+        _, members = sample.draw(representatives, {}, {}, per_stratum, [], seed)
+        return {member['fingerprint'] for member in members}
+
+    def test_a_larger_draw_contains_the_smaller_one_at_every_size(self):
+        for small, large in ((2, 5), (3, 8), (5, 20)):
+            drawn_small, drawn_large = self._draw(small), self._draw(large)
+
+            self.assertEqual(small, len(drawn_small))
+            self.assertEqual(large, len(drawn_large))
+            self.assertTrue(drawn_small <= drawn_large, '%d of 25 not within %d' % (small, large))

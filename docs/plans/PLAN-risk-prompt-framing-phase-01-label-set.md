@@ -247,7 +247,7 @@ cost table.
 | 1c | high | opus | none | Write `tools/risk-framing/adjudicate.py`: a blind, resumable adjudication CLI. It prints ONLY the diff body the gate would see — apply the same pipeline `risk.score_risk` applies, in the same order, by calling the same helpers: `triage.diff_body`, then `generated.project_residue_first` when the fingerprint carries a live `generated-content` mark, then `triage.cap_diff` at `RISK_MAX_DIFF_CHARS` (`risk.py:82`) clamped down to `injection.MAX_SCAN_CHARS` exactly as `score_risk` clamps it — project, then cap, which `risk.py` says is the whole point — so a label is made against identical input — then asks the two axes of decision 2 plus a confidence and a free-text reason. It must not print, read or import the gate's level, the triage draft, the provenance detail or the package name; blinding is the point, and decision 4 records that the web UI leaks all four. Resumable: re-running continues an interrupted session and never re-asks a decided item unless `--readjudicate` names it. Writes `labels.json` keyed by fingerprint with the adjudicator's identity, timestamp and per-item seconds elapsed (step 1e needs the timings). Commit subject: "Add the blind adjudication tool." |
 | 1d | medium | sonnet | none | Add `divergulent/tests/tools/test_risk_framing_adjudicate.py`, same path-loading pattern. Cover: a resumed session re-asks nothing; `--readjudicate` re-asks exactly the named fingerprint; the text rendered for an item is byte-identical to the diff `risk.score_risk` would send for the same body and marks — assert it by calling `score_risk` with a fake `call` that captures its `user` argument, not by reimplementing the pipeline in the test; and that the rendered output for a fingerprint carrying a risk level, a triage draft and a `cve-confirmed` provenance row contains none of those three strings. Commit subject: "Test adjudication blinding and resume." |
 | 1e | — | — | operator | **Operator step, not a sub-agent.** Michael adjudicates the 40-item pilot, including a 10% blind re-adjudication for self-consistency. Produces the measured median seconds-per-diff, the spread, and the self-disagreement count. Nothing here can be delegated: the whole artefact's value is that a human read the diffs. |
-| 1f | high | opus | none | Size the full set from 1e's measured rate against a stated adjudication budget, run the sampler at that N, and write `tools/risk-framing/README.md` plus `docs/plans/PLAN-risk-prompt-framing-phase-01-findings.md`: the frame, the strata and their weights, the pinning block, the pilot's timing and self-consistency numbers, the chosen N with the confidence interval it buys for recall at `≥elevated`, and — in its own section — that the `high` cut is unmeasurable on this corpus and why (decision 3). Record the decision-5 cross-check: of the adjudicated fingerprints, how many carry one of the 424 signed human decisions, and where the two disagree. Commit subject: "Publish the label set's frame and findings." |
+| 1f | high | opus | none | Size the full set from 1e's measured rate against a stated adjudication budget, run the sampler at that N, and write `tools/risk-framing/README.md` plus `docs/plans/PLAN-risk-prompt-framing-phase-01-findings.md`: the frame, the strata and their weights, the pinning block, the pilot's timing and self-consistency numbers, the chosen N with the confidence interval it buys for recall at `≥elevated`, and — in its own section — that the `high` cut is unmeasurable on this corpus and why (decision 3). Record the decision-5 cross-check: of the adjudicated fingerprints, how many carry one of the 424 signed human decisions, and where the two disagree. Commit subject: "Publish the label set's frame and findings." The README is deliberately absent until this step: the directory ships with module docstrings carrying both invocations, and the README should describe the set that exists rather than the one that is planned. |
 
 Steps 1a–1d are independent of 1e and 1f and can run in parallel in two pairs
 (1a with 1c, then their tests); 1f cannot start until 1e has happened, and 1e
@@ -348,6 +348,47 @@ fixed with tests in a commit of their own:
   again on a later run.
 - A frame mismatch surfaced as an uncaught traceback rather than an `error:`
   line and exit 2. Cosmetic, fixed with the others.
+
+### Review round on PR #181, 2026-12-26 (AEDT)
+
+The automated reviewer raised twelve items on `3a082909`. Nine were taken, two
+declined on evidence and one was informational. Two are worth recording because
+they change what the tools do rather than how they read:
+
+- **A negative target would have sliced from the end of the pool.** `draw` takes
+  `pool[:target]`, so a target of `-1` draws every member of a stratum but one —
+  11 of 12 in the fixture — rather than failing. The command line was already
+  safe (`main` refused a negative `--per-stratum`, and `parse_target` a negative
+  override), so this was only reachable by calling `build_frame` directly, which
+  step 1f's sizing work will do. `draw` now raises instead of slicing. The flag
+  itself accepted `0`, which wrote a zero-member frame without complaint, and
+  now requires at least 1. Both found by writing the test the reviewer asked
+  for, which is the argument for having written it.
+- **The band read's cost was declined on a measurement.** The reviewer asked for
+  a targeted query in place of `reviewability.reviewability_by_fingerprint`,
+  whose `live_observations` call materialises every live observation row. On the
+  real ledger that is 89,980 rows and 9.6 MiB of evidence, measured at 0.18s of
+  the 0.41s the pinned transaction holds; the targeted query saves about 80 ms.
+  Not worth duplicating the helper's semantics, and the helper is what keeps the
+  band definition identical to the gate's. The ledger is in rollback-journal
+  mode rather than WAL, so the shared lock does block the gate's writer for that
+  window — the reviewer's premise for the docstring item was wrong in the other
+  direction, and the docstring now names the mode rather than leaving it
+  conditional.
+
+**Deferred to phase 5, deliberately.** Extracting the screen-bound clamp from
+`score_risk` into a named helper that both the gate and this tool call is the
+better fix for the duplication in `gate_diff`, and it was written during the
+round by a second session that had been invoked on the same pull request by
+hand. It was reverted: this phase's scope may read `risk.py` but not edit it,
+and the clamp is the cap. Phase 5 already owns a list of `risk.py` changes and
+should carry this one.
+
+Three sessions worked this one review event: a relay responder that died 83
+seconds in having done five items, a hand-invoked session, and this one. The
+responder's work was adopted after being re-run and reviewed here. The collision
+cost one revert and no lost work, because the second session reported exactly
+which hunks were its own.
 
 ## Back brief
 

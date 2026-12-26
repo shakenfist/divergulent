@@ -118,7 +118,12 @@ def read_marks(ledger_path: str) -> dict[str, dict]:
 
 
 def gate_diff(patch_text: str, mark_files: list[dict] | None = None) -> GateDiff:
-    """The gate's own rendering of one patch: claim-stripped, projected if marked, then capped."""
+    """The gate's own rendering of one patch: claim-stripped, projected if marked, then capped.
+
+    The clamp and the project-then-cap order are copies of score_risk's, which this phase may
+    read but not edit; GateInputTestCase asserts byte equality against the gate, so a change
+    there fails here rather than silently scoring a different text.
+    """
     max_diff_chars = risk.RISK_MAX_DIFF_CHARS
     if max_diff_chars <= 0 or max_diff_chars > injection.MAX_SCAN_CHARS:
         max_diff_chars = injection.MAX_SCAN_CHARS
@@ -296,14 +301,20 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
         try:
             patch_text = measure.read_body(corpus_dir, member['representative_sha256'])
         except (OSError, UnicodeDecodeError) as exc:
+            # Recorded, not just counted: step 1f re-weights every drawn member, and
+            # 'no body to read' is a different exclusion from 'not yet reached'.
+            entry['unreadable'] = type(exc).__name__
+            save_labels(output, state)
             print('item %d of %d: body unreadable (%s); left undecided'
                   % (position, len(members), type(exc).__name__), file=sys.stderr)
             tally['unreadable'] += 1
             continue
+        entry.pop('unreadable', None)
         mark = marks.get(fingerprint)
         shown = gate_diff(patch_text, mark['files'] if mark else None)
 
-        for _ in range(owed):
+        # One pass per run: a second reading of the same screen is not independent of the first.
+        for _ in range(min(owed, 1)):
             print('\n%s' % render_item(shown, position=position, total=len(members), fingerprint=fingerprint))
             record = ask_item(shown, adjudicator=adjudicator)
             if record is None:
@@ -315,10 +326,13 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
     return tally
 
 
-def print_tally(tally: dict[str, int], state: dict, output: str) -> None:
+def print_tally(tally: dict[str, int], state: dict, frame: dict, output: str) -> None:
     """A counts-only summary of the session."""
-    decided = sum(1 for entry in state['labels'].values() if entry['adjudications'])
-    total = state.get('frame', {}).get('sample_size') or len(state['labels'])
+    # Counted over the frame's own members: a label left behind by a re-draw is still in the
+    # file (step 1f needs it) but must not be reported against a frame it no longer belongs to.
+    members = [member['fingerprint'] for member in frame['members']]
+    decided = sum(1 for fp in members if state['labels'].get(fp, {}).get('adjudications'))
+    total = len(members)
     print('\nadjudicated %d item(s) this session; %d skipped, %d unreadable, %d already decided'
           % (tally['asked'], tally['skipped'], tally['unreadable'], tally['already_done']))
     print('%d of %d frame members now carry a label; wrote %s' % (decided, total, output))
@@ -334,9 +348,9 @@ def main(argv=None) -> int:
                         help='ask for one further independent pass over this member; repeatable')
     args = parser.parse_args(argv)
 
-    for name in ('ledger.sqlite', 'bodies'):
+    for name, exists in (('ledger.sqlite', os.path.isfile), ('bodies', os.path.isdir)):
         path = os.path.join(args.corpus_dir, name)
-        if not os.path.exists(path):
+        if not exists(path):
             print('error: %s not found' % path, file=sys.stderr)
             return 2
     if not args.adjudicator.strip():
@@ -362,7 +376,7 @@ def main(argv=None) -> int:
         save_labels(args.output, state)
         print('\nstopped; %s holds every answer given' % args.output)
         return 0
-    print_tally(tally, state, args.output)
+    print_tally(tally, state, frame, args.output)
     return 0
 
 
