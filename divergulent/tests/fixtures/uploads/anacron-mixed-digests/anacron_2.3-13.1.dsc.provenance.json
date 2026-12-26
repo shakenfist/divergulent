@@ -1,0 +1,17 @@
+{
+  "capture": {
+    "path": "files/anacron/2.3-13.1/anacron_2.3-13.1.dsc",
+    "path_note": "the increment crawl's own file store, outside the checkout; the crawl verified this file against the SHA-1 the archive publishes it by before storing it",
+    "store": "increment crawl work directory"
+  },
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "source_file": "anacron_2.3-13.1.dsc",
+    "source_file_sha1": "f1a1f9eb14526a8acf80fc072339510e38888588",
+    "url": "https://snapshot.debian.org/package/anacron/2.3-13.1/"
+  },
+  "sha256": "b517383ead8e185b10ba0c996edc223e4bf8f1c60ad36f2992cb4038952bc4fd",
+  "size_bytes": 556,
+  "source_package": "anacron",
+  "version": "2.3-13.1"
+}

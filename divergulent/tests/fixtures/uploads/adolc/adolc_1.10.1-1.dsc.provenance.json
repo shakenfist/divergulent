@@ -1,0 +1,17 @@
+{
+  "capture": {
+    "path": "files/adolc/1.10.1-1/adolc_1.10.1-1.dsc",
+    "path_note": "the increment crawl's own file store, outside the checkout; the crawl verified this file against the SHA-1 the archive publishes it by before storing it",
+    "store": "increment crawl work directory"
+  },
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "source_file": "adolc_1.10.1-1.dsc",
+    "source_file_sha1": "c1b97bb0327f298132671baeb3637965763a7071",
+    "url": "https://snapshot.debian.org/package/adolc/1.10.1-1/"
+  },
+  "sha256": "5232a2bedfa277e31c9259533d549035055a93af04203acbae7025d4659c9630",
+  "size_bytes": 595,
+  "source_package": "adolc",
+  "version": "1.10.1-1"
+}

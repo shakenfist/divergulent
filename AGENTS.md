@@ -52,7 +52,11 @@ from the authenticated `Sources` index), and `classify/fetch.py`: the curation s
 pullers fetch one-shot multi-megabyte artifacts that must not enter the
 response cache, so they use raw urllib behind a byte ceiling, a separate
 decompression ceiling and a scheme allowlist. Any new raw-urllib use needs
-the same ceilings.
+the same ceilings. `tools/increments/crawl.py` paces snapshot.debian.org a
+third way: rather than a fixed interval it derives one per run, dividing a
+time budget (`--budget-hours`, default 12) by the requests its enumeration
+counted and clamping to 1-10 s, so a larger worklist is crawled more slowly
+instead of for longer -- see `tools/increments/README.md`.
 
 The whole-machine divergence overview uses `summary()` — one request per
 source (patch count, state and series shape, all from one response), no

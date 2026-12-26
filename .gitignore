@@ -42,3 +42,9 @@ sample-output/
 # live outside the repo, but a mistyped path can drop a stray (often empty) one
 # in the working tree — never commit those.
 *.sqlite
+
+# The increment crawl stores its results and its fetched archive outside the
+# checkout and refuses a work directory inside it; these cover a copy made by
+# hand into the working tree.
+increments.jsonl
+runs.jsonl

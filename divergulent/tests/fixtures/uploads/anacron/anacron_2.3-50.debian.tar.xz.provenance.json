@@ -1,0 +1,20 @@
+{
+  "capture": {
+    "commit": "bf95562ff2b6a5e6b1be857ba50e15d80deef66b",
+    "commit_note": "the commit that added this file to the capture; the capture repository continues to gain commits, and the file is unchanged by them",
+    "path": "incidents/2026-12-anacron-backdoor/snapshot/src/2.3-50/anacron_2.3-50.debian.tar.xz",
+    "repository": "divergulent-incidents (private repository)"
+  },
+  "cve": "CVE-2026-159651",
+  "note": "This tarball carries the working backdoor source. It is test data: nothing builds or runs it. It is already public in the Debian archive.",
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "source_file": "anacron_2.3-50.debian.tar.xz",
+    "source_file_sha1": "ae924d4f583e8fd3cef162bf0e58d65d809ac51d",
+    "url": "https://snapshot.debian.org/package/anacron/2.3-50/"
+  },
+  "sha256": "186322cf88752942e3483292c3baf3ec8bc05f22f0f675aab8d3f15b9fbc4877",
+  "size_bytes": 40312,
+  "source_package": "anacron",
+  "version": "2.3-50"
+}

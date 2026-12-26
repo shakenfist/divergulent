@@ -8,6 +8,7 @@ library ``urllib`` to keep divergulent's runtime dependency surface minimal.
 '''
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
@@ -120,7 +121,9 @@ class HttpClient:
                 if len(data) > self._max_bytes:
                     return None
                 return data
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+            # HTTPException (IncompleteRead on a truncated body) is not an OSError, and
+            # every failure must leave by the same route: None.
             return None
 
     def _throttle(self, url: str) -> None:

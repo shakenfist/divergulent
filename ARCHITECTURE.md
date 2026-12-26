@@ -105,6 +105,17 @@ never leaves the machine.
   Requires `deb-src` (`deb_src_available()`). `fetch_patch_texts()` is the
   reusable, uncapped acquisition half (the patches API caps its rendered
   list at 60; reading the `.debian.tar.*` series does not).
+- `divergulent/sources/snapshot.py` — **curation-side only**. The
+  snapshot.debian.org adapter: lists a source package's past uploads and
+  their files, and fetches a file by its content hash, verifying it. It is
+  the one source of superseded uploads, a volunteer-run external host.
+- `divergulent/reconstruct.py` — **curation-side only**. Rebuilds the
+  source tree of two uploads with `dpkg-source -x` and counts the lines of
+  upstream source (`debian/` excluded) that differ; a pair with different
+  upstream tarballs gets no count. Needs `dpkg-dev` and `diffutils`.
+- `tools/increments/crawl.py` — the resumable crawl joining those two over
+  the opaque packages, paced to a time budget, into an append-only store
+  outside the checkout. See [docs/increment-store.md](docs/increment-store.md).
 - `divergulent/classify/` — **curation-side only** (the central builder
   runs it; no client command imports it except its two shareable
   leaves: `fingerprint.py`, to hash a fetched patch for bundle lookup,
@@ -507,6 +518,9 @@ cache build: deb-src Sources indices  ->  builder.enumerate_archive() (no networ
 publish:    schedule (daily incremental / weekly --refresh)  ->  build-cache.sh + sign-bundle.sh
                                                   ->  publish-cache.sh  ->  rolling 'cache' GitHub prerelease
                               (stable URL .../releases/download/cache/cache-<release>.json.gz[.sigstore.json])
+
+increments: blob-shape census  ->  SnapshotSource (HttpClient, budgeted interval)  ->  snapshot.debian.org
+(curation)                     ->  reconstruct (dpkg-source -x, diff)  ->  <work-dir>/increments.jsonl
 
 cache pull: --cache-url (or default for release)  ->  HttpClient.get_bytes() bundle + .sigstore.json
                                                   ->  bundle.loads() validate (schema + release)

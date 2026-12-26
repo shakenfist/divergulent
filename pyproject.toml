@@ -67,6 +67,8 @@ test = [
     "mock",             # bsd
     "stestr",           # apache2
     "flake8",           # mit
+    "setuptools",       # mit; test_sdist.py builds an sdist
+    "setuptools_scm",   # mit; its file finder decides what the sdist is offered
 ]
 
 # Discover every divergulent subpackage (divergulent, .sources, .classify,

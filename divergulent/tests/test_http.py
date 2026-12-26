@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+from http.client import IncompleteRead
 from pathlib import Path
 
 import testtools
@@ -124,6 +125,16 @@ class HttpClientTestCase(testtools.TestCase):
         client = self._client(urlopen)
         self.assertIsNone(
             client.get_json('https://repology.org/x', cache_namespace='r', cache_key='k', ttl_seconds=100))
+
+    def test_truncated_read_returns_none(self):
+        # IncompleteRead is an HTTPException, not an OSError, but must still become None.
+        def urlopen(request, timeout=None):
+            raise IncompleteRead(b'half a body')
+
+        client = self._client(urlopen)
+        self.assertIsNone(
+            client.get_json('https://repology.org/x', cache_namespace='r', cache_key='k', ttl_seconds=100))
+        self.assertIsNone(client.get_bytes('https://repology.org/x'))
 
     def test_bad_json_returns_none(self):
         def urlopen(request, timeout=None):

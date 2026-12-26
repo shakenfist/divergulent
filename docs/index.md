@@ -40,6 +40,9 @@ and worked examples over API reference.
   operates that pipeline: the recurring command sequence, what it
   costs, what CI already does on a schedule, and what to check when the
   published bundle looks wrong.
+- [The increment store](increment-store.md) — how much upstream source each
+  upload of an opaque package changed, rebuilt from snapshot.debian.org, and
+  how to read the rows.
 - [Plans](plans/index.md) — the planning documents that drove each
   phase of the work, kept for the historical record. The documents
   above describe the system as it is; the plans describe how it got
