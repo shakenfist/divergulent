@@ -52,7 +52,13 @@ ensure_deb_src() {
         sed -n '/debian\.org/ s/^deb \(.*\)/deb-src \1/p' "$f"
     done | sort -u | sudo tee /etc/apt/sources.list.d/divergulent-deb-src.list >/dev/null
 
-    sudo apt-get update
+    # CI passes the shared wrapper from shakenfist/actions/apt-install, which
+    # waits for apt's locks and calls sudo itself.
+    if [ -n "${APT_GET_SH:-}" ]; then
+        "$APT_GET_SH" update
+    else
+        sudo apt-get update
+    fi
 
     if ! sources_available; then
         echo "ERROR: deb-src is still not available after attempting to enable it." >&2
