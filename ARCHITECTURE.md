@@ -88,15 +88,15 @@ never leaves the machine.
   adapter (divergence axis). Reads a source package's quilt series from
   the patches API, fetches each patch under its pool `raw_url`, and
   classifies it with `dep3`. `summary()` is the cheap one-request
-  overview (patch count + state) used by the whole-machine commands; the
-  count comes from the API's top-level `count` field (the true
-  `debian/patches/series` length), not the rendered `patches` array, which
-  the API truncates at 60 — so heavily-patched packages are not
-  undercounted. `details()` fetches and classifies every patch body
-  (`PatchDetail`: classification, description, bug references) for `show`;
-  note its view is still bounded by that 60-entry array. Both yield
-  PATCHED / CLEAN / NATIVE / UNKNOWN. Version-pinned patch content is
-  cached with a long TTL.
+  overview (patch count, state and series shape) used by the
+  whole-machine commands; the count comes from the API's top-level
+  `count` field (the true `debian/patches/series` length), not the
+  rendered `patches` array, which the API truncates at 60 — so
+  heavily-patched packages are not undercounted. `details()` fetches and
+  classifies every patch body (`PatchDetail`: classification,
+  description, bug references) for `show`; note its view is still
+  bounded by that 60-entry array. Both yield PATCHED / CLEAN / NATIVE /
+  UNKNOWN. Version-pinned patch content is cached with a long TTL.
 - `divergulent/sources/apt_patches.py` — the Tier 2 classification
   provider. Resolves a source package's mirror URLs via `apt-get source
   --print-uris`, fetches only the `.dsc` and `.debian.tar.*` (not the
@@ -398,8 +398,11 @@ never leaves the machine.
   computed centrally so a client downloads it once instead of querying
   Repology and sources.debian.org per package. `schema`/`cache_schema`
   version the envelope and entry-value shapes; `built_on` is provenance
-  only. The data is architecture-independent because divergence lives in
-  the arch-independent source package and divergulent reduces installed
+  only. A divergence entry also records the patch series'
+  [`shape`](docs/usage.md#opaque-patch-series); the key is optional and
+  its absence means unknown, so it needed no version bump. The data is
+  architecture-independent because divergence lives in the
+  arch-independent source package and divergulent reduces installed
   binaries to their source version before querying — a binNMU like
   `1.2-3+b1` still has source version `1.2-3` — so **the release, not
   the architecture, is the correctness partition** and one bundle serves

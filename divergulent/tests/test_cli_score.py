@@ -12,7 +12,8 @@ from divergulent import cli
 from divergulent import debversion
 from divergulent.dep3 import PatchClass
 from divergulent.inventory import InstalledPackage
-from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary, PackagePatches, PatchDetail
+from divergulent.sources.debian_patches import (
+    DivergenceState, DivergenceSummary, PackagePatches, PatchDetail, PatchSeriesShape)
 from divergulent.sources.repology import StalenessResult, StalenessState
 
 
@@ -30,8 +31,8 @@ def _stale(name, state):
     return StalenessResult(name, debversion.parse('1.0-1'), newest, state)
 
 
-def _sum(name, total, state=DivergenceState.PATCHED):
-    return DivergenceSummary(name, '1.0-1', '3.0 (quilt)', total, state)
+def _sum(name, total, state=DivergenceState.PATCHED, shape=PatchSeriesShape.UNKNOWN):
+    return DivergenceSummary(name, '1.0-1', '3.0 (quilt)', total, state, shape)
 
 
 class FakeRepology:
@@ -148,6 +149,32 @@ class ScoreCommandTestCase(testtools.TestCase):
         self.assertIn('bash', output)
         self.assertIn('glibc', output)
 
+    def _run_shape(self, argv, shape):
+        self.packages = [_pkg('bash', 'bash', '5.2-1')]
+        self.patches.by_name['bash'] = _sum('bash', 1, shape=shape)
+        rc, output = self._run(argv)
+        self.assertEqual(0, rc)
+        return output
+
+    def test_json_carries_every_shape(self):
+        for shape in PatchSeriesShape:
+            data = json.loads(self._run_shape(['score', '--json'], shape))
+            self.assertEqual(shape.value, data[0]['shape'])
+
+    def test_blob_rows_are_marked(self):
+        for shape in (PatchSeriesShape.SINGLE_BLOB, PatchSeriesShape.CARRIES_BLOB):
+            self.assertEqual(
+                'SOURCE  VERSION  STALENESS  NEWEST  PATCHES  SCORE\n'
+                'bash    1.0-1    behind     2.0     1        3  opaque\n',
+                self._run_shape(['score'], shape))
+
+    def test_no_blob_and_unknown_rows_unchanged(self):
+        for shape in (PatchSeriesShape.NO_BLOB, PatchSeriesShape.UNKNOWN):
+            self.assertEqual(
+                'SOURCE  VERSION  STALENESS  NEWEST  PATCHES  SCORE\n'
+                'bash    1.0-1    behind     2.0     1        3\n',
+                self._run_shape(['score'], shape))
+
     def _run_capturing_stderr(self, argv):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch('divergulent.cli.inventory.list_installed', return_value=self.packages), \
@@ -209,3 +236,20 @@ class ScoreClassifyTestCase(testtools.TestCase):
         expected = cli.score.W_BEHIND + 2 * cli.score.W_DEBIAN_ONLY + 1 * cli.score.W_UNKNOWN_PATCH
         self.assertEqual(expected, data[0]['score'])
         self.assertEqual(2, data[0]['debian_only'])
+
+    def test_classify_reports_and_marks_a_blob(self):
+        self.apt.by_name['bash'] = PackagePatches(
+            'bash', '1.0-1', '3.0 (quilt)', DivergenceState.PATCHED,
+            [PatchDetail('debian-changes', PatchClass.DEBIAN_ONLY, None, None, []),
+             PatchDetail('fix.patch', PatchClass.DEBIAN_ONLY, None, None, [])])
+        for argv in (['score', '--classify', '--json'], ['score', '--classify']):
+            out = io.StringIO()
+            with mock.patch('divergulent.cli.inventory.list_installed', return_value=self.packages), \
+                    mock.patch('divergulent.cli._repology', return_value=self.repology), \
+                    mock.patch('divergulent.cli.AptSourcePatches', return_value=self.apt), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(0, cli.main(argv))
+            if '--json' in argv:
+                self.assertEqual('carries-blob', json.loads(out.getvalue())[0]['shape'])
+            else:
+                self.assertTrue(out.getvalue().rstrip().endswith('  opaque'))

@@ -1,6 +1,9 @@
 import contextlib
 import io
 import json
+import os
+import shutil
+import tempfile
 from unittest import mock
 
 import testtools
@@ -9,7 +12,8 @@ from divergulent import cli
 from divergulent import debversion
 from divergulent.dep3 import PatchClass
 from divergulent.inventory import InstalledPackage
-from divergulent.sources.debian_patches import DivergenceState, DivergenceSummary, PackagePatches, PatchDetail
+from divergulent.sources.debian_patches import (
+    DivergenceState, DivergenceSummary, PackagePatches, PatchDetail, PatchSeriesShape)
 
 
 def _pkg(binary, source, source_version, arch='amd64'):
@@ -21,8 +25,8 @@ def _pkg(binary, source, source_version, arch='amd64'):
         architecture=arch)
 
 
-def _sum(name, version, total, state=DivergenceState.PATCHED):
-    return DivergenceSummary(name, version, '3.0 (quilt)', total, state)
+def _sum(name, version, total, state=DivergenceState.PATCHED, shape=PatchSeriesShape.UNKNOWN):
+    return DivergenceSummary(name, version, '3.0 (quilt)', total, state, shape)
 
 
 class FakeSource:
@@ -110,6 +114,56 @@ class DivergenceCommandTestCase(testtools.TestCase):
         self.assertIn('glibc', output)
 
 
+class DivergenceShapeTestCase(testtools.TestCase):
+
+    def setUp(self):
+        super().setUp()
+        cache_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {'DIVERGULENT_CACHE_DIR': cache_dir})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run(self, argv, shapes):
+        packages = [_pkg(name, name, '1-1') for name in shapes]
+        source = FakeSource({name: _sum(name, '1-1', 1, shape=shape) for name, shape in shapes.items()})
+        out = io.StringIO()
+        with mock.patch('divergulent.cli.inventory.list_installed', return_value=packages), \
+                mock.patch('divergulent.cli.DebianPatchesSource', return_value=source), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(0, cli.main(argv))
+        return out.getvalue()
+
+    def test_json_carries_every_shape(self):
+        shapes = {'pkg%d' % i: shape for i, shape in enumerate(PatchSeriesShape)}
+        data = json.loads(self._run(['divergence', '--json'], shapes))
+        self.assertEqual(
+            {name: shape.value for name, shape in shapes.items()},
+            {row['source']: row['shape'] for row in data})
+
+    def test_blob_rows_are_marked(self):
+        for shape in (PatchSeriesShape.SINGLE_BLOB, PatchSeriesShape.CARRIES_BLOB):
+            output = self._run(['divergence'], {'anacron': shape})
+            self.assertEqual(
+                'SOURCE   VERSION  PATCHES  STATE\n'
+                'anacron  1-1      1        patched  opaque\n', output)
+
+    def test_no_blob_and_unknown_rows_unchanged(self):
+        for shape in (PatchSeriesShape.NO_BLOB, PatchSeriesShape.UNKNOWN):
+            output = self._run(['divergence'], {'anacron': shape})
+            self.assertEqual(
+                'SOURCE   VERSION  PATCHES  STATE\n'
+                'anacron  1-1      1        patched\n', output)
+
+    def test_marked_row_leaves_neighbours_unchanged(self):
+        output = self._run(['divergence'], {
+            'anacron': PatchSeriesShape.SINGLE_BLOB, 'bash': PatchSeriesShape.NO_BLOB})
+        self.assertEqual(
+            'SOURCE   VERSION  PATCHES  STATE\n'
+            'anacron  1-1      1        patched  opaque\n'
+            'bash     1-1      1        patched\n', output)
+
+
 def _pp(name, classes, state=DivergenceState.PATCHED):
     patches = [PatchDetail('p%d.patch' % i, c, None, None, []) for i, c in enumerate(classes)]
     return PackagePatches(name, '1.0-1', '3.0 (quilt)', state, patches)
@@ -167,6 +221,22 @@ class DivergenceClassifyTestCase(testtools.TestCase):
         self.assertIn('deb-src', err.getvalue())
         # Fell back to the Tier 1 count view (bash carries 2 patches).
         self.assertIn('bash', out.getvalue())
+
+    def test_classify_reports_and_marks_a_blob(self):
+        self.apt.by_name['bash'] = PackagePatches(
+            'bash', '5.2-1', '3.0 (quilt)', DivergenceState.PATCHED,
+            [PatchDetail('debian-changes', PatchClass.DEBIAN_ONLY, None, None, []),
+             PatchDetail('fix.patch', PatchClass.DEBIAN_ONLY, None, None, [])])
+        for argv in (['divergence', '--classify', '--json'], ['divergence', '--classify']):
+            out = io.StringIO()
+            with mock.patch('divergulent.cli.inventory.list_installed', return_value=self.packages), \
+                    mock.patch('divergulent.cli.AptSourcePatches', return_value=self.apt), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(0, cli.main(argv))
+            if '--json' in argv:
+                self.assertEqual('carries-blob', json.loads(out.getvalue())[0]['shape'])
+            else:
+                self.assertIn('patched  opaque', out.getvalue())
 
 
 class HttpClientFactoryTestCase(testtools.TestCase):

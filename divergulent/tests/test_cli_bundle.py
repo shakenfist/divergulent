@@ -41,7 +41,7 @@ SAMPLE = [
 ]
 
 
-def _make_bundle(release='trixie', schema=None, cache_schema=None, generated_at=GENERATED_AT):
+def _make_bundle(release='trixie', schema=None, cache_schema=None, generated_at=GENERATED_AT, bash_shape=None):
     return bundle.Bundle(
         schema=bundle.SCHEMA_VERSION if schema is None else schema,
         cache_schema=bundle.CACHE_SCHEMA_VERSION if cache_schema is None else cache_schema,
@@ -51,7 +51,9 @@ def _make_bundle(release='trixie', schema=None, cache_schema=None, generated_at=
         built_on={'arch': 'amd64', 'release': release},
         staleness={'bash': '5.3', 'glibc': '2.36'},
         divergence={
-            'bash': {'version': '5.2-1', 'format': '3.0 (quilt)', 'total': 2, 'state': 'patched'},
+            'bash': dict(
+                {'version': '5.2-1', 'format': '3.0 (quilt)', 'total': 2, 'state': 'patched'},
+                **({} if bash_shape is None else {'shape': bash_shape})),
             'glibc': {'version': '2.36-9', 'format': '3.0 (quilt)', 'total': 0, 'state': 'clean'},
         })
 
@@ -222,3 +224,19 @@ class BundleBackedScoreTestCase(testtools.TestCase):
         self.assertEqual(2, data['bash']['total'])
         self.assertEqual('patched', data['bash']['state'])
         self.assertEqual('clean', data['glibc']['state'])
+
+    def test_published_blob_shape_renders_opaque_from_bundle(self):
+        # publish -> store -> read -> render, with no network.
+        path = _write_bundle(self, bash_shape='single-blob')
+        rc, output = self._run(['divergence', '--bundle', path, '--workers', '1'])
+        self.assertEqual(0, rc)
+        bash_row = [line for line in output.splitlines() if line.startswith('bash')][0]
+        self.assertTrue(bash_row.endswith('patched  opaque'), bash_row)
+        _rc, scored = self._run(['score', '--bundle', path, '--workers', '1'])
+        self.assertIn('opaque', [line for line in scored.splitlines() if line.startswith('bash')][0])
+
+    def test_bundle_without_shape_is_unmarked(self):
+        path = _write_bundle(self)
+        rc, output = self._run(['divergence', '--bundle', path, '--workers', '1'])
+        self.assertEqual(0, rc)
+        self.assertNotIn('opaque', output)

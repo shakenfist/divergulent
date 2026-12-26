@@ -38,9 +38,11 @@ class Bundle:
 
     ``staleness`` maps a source package name to its newest upstream version (a
     bare string, as Repology reports it). ``divergence`` maps a source package
-    name to ``{version, format, total, state}`` for one specific version — a
-    client uses it only when the installed source version matches, since
-    divergence is version-specific.
+    name to ``{version, format, total, state, shape}`` for one specific version
+    — a client uses it only when the installed source version matches, since
+    divergence is version-specific. ``shape`` is optional: a bundle written
+    before it existed carries no such key, which a reader must take as unknown
+    rather than as a series free of generated patches.
     '''
 
     schema: int

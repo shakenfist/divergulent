@@ -22,7 +22,8 @@ from divergulent.progress import Progress
 from divergulent.sources.apt_patches import AptSourcePatches
 from divergulent.sources.bundle_backed import (
     BundleDivergenceSource, FallbackDivergence, FallbackStaleness)
-from divergulent.sources.debian_patches import DebianPatchesSource, DivergenceState, DivergenceSummary
+from divergulent.sources.debian_patches import (
+    DebianPatchesSource, DivergenceState, DivergenceSummary, PatchSeriesShape, series_shape)
 from divergulent.sources.repology import RepologyBulkSource, RepologySource, StalenessState
 
 
@@ -338,6 +339,33 @@ def _table(headers, rows):
     return '\n'.join(lines)
 
 
+_OPAQUE_SHAPES = (PatchSeriesShape.SINGLE_BLOB, PatchSeriesShape.CARRIES_BLOB)
+
+
+def _mark_opaque(row, shape):
+    """Suffix a table row whose series holds a generated patch.
+
+    The suffix goes on the last cell, which ``_table`` right-strips, so every
+    other row and the header are the same with or without a marked neighbour.
+    """
+    if shape in _OPAQUE_SHAPES:
+        return row[:-1] + (row[-1] + '  opaque',)
+    return row
+
+
+def _package_shape(package, count: int | None = None):
+    """The series shape of a ``PackagePatches``; ``count`` as for ``series_shape``.
+
+    The ``--classify`` callers pass ``len(patches)`` as the count: the apt adapter
+    extracts the whole debian/patches/series, so the rendered length is the true
+    length and truncation cannot arise there.
+    """
+    # An unresolved package has an empty patch list, which is not an empty series.
+    if package.state == DivergenceState.UNKNOWN:
+        return PatchSeriesShape.UNKNOWN
+    return series_shape([p.name for p in package.patches], count)
+
+
 def _inventory_command(args):
     packages = sorted(
         inventory.list_installed(),
@@ -518,13 +546,16 @@ def _divergence_classified(apt, packages, args):
                 'forwarded': counts[1],
                 'unknown': counts[2],
                 'state': p.state.value,
+                'shape': _package_shape(p, len(p.patches)).value,
             }
             for p, counts in selected]
         print(json.dumps(data, indent=2))
     else:
         rows = [
-            (p.source_package, p.version, str(len(p.patches)),
-             str(counts[0]), str(counts[1]), str(counts[2]), p.state.value)
+            _mark_opaque(
+                (p.source_package, p.version, str(len(p.patches)),
+                 str(counts[0]), str(counts[1]), str(counts[2]), p.state.value),
+                _package_shape(p, len(p.patches)))
             for p, counts in selected]
         print(_table(
             ('SOURCE', 'VERSION', 'TOTAL', 'DEBIAN-ONLY', 'FORWARDED', 'UNKNOWN', 'STATE'), rows))
@@ -552,12 +583,13 @@ def _divergence_command(args):
                 'format': r.source_format,
                 'total': r.total,
                 'state': r.state.value,
+                'shape': r.shape.value,
             }
             for r in selected]
         print(json.dumps(data, indent=2))
     else:
         rows = [
-            (r.source_package, r.version, str(r.total), r.state.value)
+            _mark_opaque((r.source_package, r.version, str(r.total), r.state.value), r.shape)
             for r in selected]
         print(_table(('SOURCE', 'VERSION', 'PATCHES', 'STATE'), rows))
     return 0
@@ -641,13 +673,16 @@ def _score_classified(apt, packages, args):
                 'forwarded': counts[1],
                 'unknown': counts[2],
                 'total_patches': len(package.patches),
+                'shape': _package_shape(package, len(package.patches)).value,
             }
             for staleness, package, drift_score, counts in selected]
         print(json.dumps(data, indent=2))
     else:
         out_rows = [
-            (package.source_package, package.version, staleness.state.value, staleness.newest_version or '?',
-             str(counts[0]), str(counts[1]), str(counts[2]), str(drift_score))
+            _mark_opaque(
+                (package.source_package, package.version, staleness.state.value, staleness.newest_version or '?',
+                 str(counts[0]), str(counts[1]), str(counts[2]), str(drift_score)),
+                _package_shape(package, len(package.patches)))
             for staleness, package, drift_score, counts in selected]
         print(_table(
             ('SOURCE', 'VERSION', 'STALENESS', 'NEWEST', 'DEB-ONLY', 'FORWARDED', 'UNKNOWN', 'SCORE'), out_rows))
@@ -678,13 +713,16 @@ def _score_command(args):
                 'newest': d.staleness.newest_version,
                 'divergence': d.divergence.state.value,
                 'total_patches': d.divergence.total,
+                'shape': d.divergence.shape.value,
             }
             for d in selected]
         print(json.dumps(data, indent=2))
     else:
         rows = [
-            (d.source_package, d.version, d.staleness.state.value, d.staleness.newest_version or '?',
-             str(d.divergence.total), str(d.score))
+            _mark_opaque(
+                (d.source_package, d.version, d.staleness.state.value, d.staleness.newest_version or '?',
+                 str(d.divergence.total), str(d.score)),
+                d.divergence.shape)
             for d in selected]
         print(_table(
             ('SOURCE', 'VERSION', 'STALENESS', 'NEWEST', 'PATCHES', 'SCORE'), rows))
@@ -718,6 +756,7 @@ def build_bundle(http, paths, *, release, repology_repo, arch, generated_at,
             'format': summary.source_format,
             'total': summary.total,
             'state': summary.state.value,
+            'shape': summary.shape.value,
         }
         for (name, (version, _fmt)), summary in zip(items, summaries)}
 
@@ -1191,8 +1230,9 @@ def _render_show(source, version, staleness, package, drift, classification=None
     ]
     if package.patches:
         debian_only, forwarded, unknown = _patch_class_counts(package)
-        lines.append('  patches: %d total (%d Debian-only, %d forwarded, %d unknown)' % (
-            len(package.patches), debian_only, forwarded, unknown))
+        opaque = ', opaque' if drift.divergence.shape in _OPAQUE_SHAPES else ''
+        lines.append('  patches: %d total (%d Debian-only, %d forwarded, %d unknown)%s' % (
+            len(package.patches), debian_only, forwarded, unknown, opaque))
         if verdicts:
             breakdown = _classification_breakdown(package, verdicts)
             if breakdown:
@@ -1228,8 +1268,14 @@ def _show_command(args):
     staleness = RepologySource(http).staleness(source_name, source_version)
     patches = DebianPatchesSource(http)
     package = patches.details(source_name, str(source_version))
+    # The shape comes from summary(), which sees the API's own series length; a
+    # series rendered short of it cannot be told from a clean one by the names
+    # alone. The series response is cached on success, so this is normally free; a
+    # version that failed to resolve is not cached and is requested again.
     summary = DivergenceSummary(
-        source_name, str(source_version), package.source_format, len(package.patches), package.state)
+        source_package=source_name, version=str(source_version), source_format=package.source_format,
+        total=len(package.patches), state=package.state,
+        shape=patches.summary(source_name, str(source_version)).shape)
     drift = score.combine(staleness, summary)
 
     # The classification is an optional, locally-stored bundle (pulled via
@@ -1246,6 +1292,7 @@ def _show_command(args):
             'staleness': {'state': staleness.state.value, 'newest': staleness.newest_version},
             'divergence': {
                 'state': package.state.value,
+                'shape': summary.shape.value,
                 'total': len(package.patches),
                 'debian_only': debian_only,
                 'forwarded': forwarded,
