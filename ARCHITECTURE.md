@@ -179,6 +179,9 @@ never leaves the machine.
     reaches a reviewer's terminal, and states the default `$PAGER`.
   - `fetch.py` — bounded, scheme-restricted downloads for the three
     pinned snapshots, with a separate decompression ceiling.
+  - `reroute.py` — the stored-evidence repair pass (re-parse raw LLM
+    responses, no model calls) and the `--requeue-security` re-open;
+    `corpus.coverage` feeds the `status` coverage line.
   - `triage.py` / `triage_record.py` / `triage_driver.py` — the
     claim-blind LLM draft + adversarial verification over a
     `call(system, user, *, model) -> CallResult` boundary. The default

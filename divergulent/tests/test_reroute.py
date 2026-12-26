@@ -38,6 +38,11 @@ def _evidence(*, draft_raw, verify_raw, agrees, verify_confidence='low',
 
 class RerouteTestCase(testtools.TestCase):
 
+    def test_an_invented_category_is_not_recovered(self):
+        draft = json.dumps({'category': 'made-up', 'confidence': 'high'})
+        self.assertIsNone(reroute._corrected(
+            json.loads(_evidence(draft_raw=draft, verify_raw=NESTED_AGREE, agrees=False)))[0])
+
     def _ledger(self, *, draft_raw=NESTED_DRAFT, verify_raw=NESTED_AGREE,
                 agrees=False, category='unknown', verified=False, queued=True):
         tmp = tempfile.TemporaryDirectory()
@@ -248,6 +253,25 @@ class RequeueSecurityTestCase(testtools.TestCase):
     def test_other_categories_are_untouched(self):
         conn = self._ledger(category='bugfix')
         self.assertEqual(0, reroute.requeue_unconfirmed_security(conn, now=LATER))
+
+    def test_a_following_record_does_not_dequeue_the_reopened_item(self):
+        conn = self._ledger()
+        reroute.requeue_unconfirmed_security(conn, now=LATER)
+        verdict_mod.rebuild_current_verdict(conn)
+        ledger_mod.resolve_settled_review_items(conn, now=LATER)
+        self.assertEqual(1, self._pending(conn))
+
+    def test_a_superseded_generation_is_not_requeued(self):
+        conn = self._ledger()
+        ledger_mod.supersede_rule(conn, rule_id='llm-triage:m', version=2, superseded_at=LATER)
+        self.assertEqual(0, reroute.requeue_unconfirmed_security(conn, now=LATER))
+
+    def test_the_derived_identity_is_registered_and_supersedable(self):
+        conn = self._ledger()
+        reroute.requeue_unconfirmed_security(conn, now=LATER)
+        rid = 'llm-triage:m' + reroute.REQUEUE_SUFFIX
+        self.assertEqual(1, conn.execute(
+            'SELECT COUNT(*) FROM rule WHERE rule_id = ?', (rid,)).fetchone()[0])
 
     def test_dry_run_counts_without_writing(self):
         conn = self._ledger()

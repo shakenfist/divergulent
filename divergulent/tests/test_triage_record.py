@@ -221,6 +221,16 @@ class VerifyVersionIdentityTestCase(TriageRecordFixture, testtools.TestCase):
         self.assertTrue(second.decision_appended)
         (decisions,) = conn.execute('SELECT COUNT(*) FROM decision').fetchone()
         self.assertEqual(2, decisions)
+        (live,) = conn.execute(
+            'SELECT COUNT(*) FROM decision WHERE superseded_at IS NULL').fetchone()
+        self.assertEqual(1, live)
+
+    def test_non_json_evidence_does_not_abort_the_predicates(self):
+        conn = self._ledger()
+        triage_record.record_triage_result(conn, 'fp1', _verified_result(), now=WHEN)
+        conn.execute("UPDATE decision SET evidence = 'not json'")
+        self.assertTrue(triage_record.already_triaged(
+            conn, 'fp1', model=MODEL, prompt_version=1, verify_prompt_version=2))
 
     def test_a_row_with_no_verification_stays_triaged_across_a_bump(self):
         # The bypass path (a backend error) records no verification, so no

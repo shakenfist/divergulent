@@ -859,9 +859,9 @@ def resolve_settled_review_items(conn: sqlite3.Connection, *, now: str,
       * a ``human`` decision -- authoritative by definition, and a belt-and-braces
         guard for an item whose review did not clear its own row.
 
-    Restricting this to ``heuristic`` was a bug: a later verified LLM verdict left
-    its own earlier item pending forever, and those accumulated to a fifth of the
-    queue.  ``verified`` is read from the winning ``decision`` row rather than
+    A verified LLM verdict counts only while it is also the fingerprint's newest
+    live ``llm`` decision: a later unverified one (a security re-queue) re-opens it.
+    ``verified`` is read from the winning ``decision`` row rather than
     inferred from ``kind``, so an unverified draft can never dequeue anything even
     if it somehow wins (``decision_rank`` ranks it below ``heuristic``).  Reads the
     ``current_verdict`` cache, so the caller must rebuild that first.  Returns the
@@ -873,7 +873,10 @@ def resolve_settled_review_items(conn: sqlite3.Connection, *, now: str,
         '  SELECT cv.fingerprint FROM current_verdict cv '
         '  JOIN decision d ON d.id = cv.decision_id '
         "  WHERE (cv.kind = 'heuristic' AND cv.category != 'unknown') "
-        "     OR (cv.kind = 'llm' AND d.verified) "
+        "     OR (cv.kind = 'llm' AND d.verified AND d.id = ("
+        '          SELECT MAX(l.id) FROM decision l '
+        "           WHERE l.fingerprint = cv.fingerprint AND l.kind = 'llm' "
+        '             AND l.superseded_at IS NULL)) '
         "     OR cv.kind = 'human')",
         (now,))
     if commit:

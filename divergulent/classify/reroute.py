@@ -77,7 +77,7 @@ def _corrected(evidence: dict) -> tuple[str | None, bool | None, str | None, str
     verification = _reparse((evidence.get('verification') or {}).get('raw_response'))
 
     category = draft.get('category') if isinstance(draft, dict) else None
-    category = category if isinstance(category, str) else None
+    category = category if category in triage_mod.TRIAGE_CATEGORIES else None
     draft_confidence = draft.get('confidence') if isinstance(draft, dict) else None
     draft_confidence = (draft_confidence
                         if draft_confidence in triage_mod._CONFIDENCES else None)
@@ -90,18 +90,31 @@ def _corrected(evidence: dict) -> tuple[str | None, bool | None, str | None, str
     return category, agrees, verify_confidence, draft_confidence
 
 
-def _live_llm_decisions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """The newest ``llm`` decision per fingerprint, with its evidence.
+def _register_derived_rule(conn: sqlite3.Connection, row: sqlite3.Row, suffix: str) -> str:
+    """Register ``<rule>+<suffix>`` at the original's version; return its id.
 
-    Only the live row matters: an older superseded draft is history, and
-    re-routing it would resurrect it.
+    An unregistered identity could not be retired by ``ledger supersede``.
+    """
+    rule_id = row['decided_by'] + suffix
+    ledger_mod.register_rules(conn, [ledger_mod.RegisteredRule(
+        rule_id=rule_id, version=row['rule_version'], kind='llm', purity='pure',
+        description='%s, corrected from stored evidence (%s)' % (row['decided_by'], suffix[1:]),
+        category_enum_version=ledger_mod.CATEGORY_ENUM_VERSION)])
+    return rule_id
+
+
+def _live_llm_decisions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The newest LIVE ``llm`` decision per fingerprint, with its evidence.
+
+    A superseded row is retired history: re-routing it would resurrect it.
     """
     return conn.execute(
         'SELECT d.id, d.fingerprint, d.category, d.confidence, d.decided_by, '
         '       d.rule_version, d.verified, d.evidence '
         '  FROM decision d '
         '  JOIN (SELECT fingerprint, MAX(id) AS newest FROM decision '
-        "        WHERE kind = 'llm' GROUP BY fingerprint) latest "
+        "        WHERE kind = 'llm' AND superseded_at IS NULL "
+        '        GROUP BY fingerprint) latest '
         '    ON latest.newest = d.id '
         ' WHERE d.evidence IS NOT NULL').fetchall()
 
@@ -113,7 +126,8 @@ def reroute(conn: sqlite3.Connection, *, now: str, claim_lookup=None,
 
     ``claim_lookup`` maps a fingerprint to its author-claimed category (or None);
     omitted, the claim rule is skipped, which can only route an item to a human
-    MORE often than the driver would have -- never less.  ``dangerous`` is the set
+    LESS often than the driver would have, so a settled row may be one the driver
+    would have queued.  ``dangerous`` is the set
     of fingerprints with a live dangerous-construct observation.
     """
     stats = {'scanned': 0, 'verification_recovered': 0, 'false_refusals_fixed': 0,
@@ -139,9 +153,7 @@ def reroute(conn: sqlite3.Connection, *, now: str, claim_lookup=None,
         new_category = category or row['category']
         new_confidence = draft_confidence or row['confidence']
         new_agrees = stored_agrees if agrees is None else agrees
-        # Fall back to the RECORDED confidence, never to a guess: inventing 'high'
-        # here re-routed items whose verifier answer had not changed at all, which
-        # is how a repair pass turns into an unreviewed bulk edit.
+        # Fall back to the RECORDED confidence, never to a guess.
         stored_verify_confidence = (evidence.get('verification') or {}).get('confidence')
         new_verify_confidence = (
             verify_confidence
@@ -193,6 +205,10 @@ def reroute(conn: sqlite3.Connection, *, now: str, claim_lookup=None,
         corrected['verification'] = dict(evidence.get('verification') or {})
         corrected['verification']['agrees'] = bool(new_agrees)
         corrected['verification']['confidence'] = new_verify_confidence
+        if category_changed or draft_confidence:
+            corrected['draft'] = dict(evidence.get('draft') or {})
+            corrected['draft']['category'] = new_category
+            corrected['draft']['confidence'] = new_confidence
         corrected['routing'] = routing
         corrected['reason'] = reason or (
             'verifier confirmed the drafted category at sufficient confidence')
@@ -200,7 +216,7 @@ def reroute(conn: sqlite3.Connection, *, now: str, claim_lookup=None,
         ledger_mod.append_decision(
             conn, fingerprint=row['fingerprint'], category=new_category,
             confidence=new_confidence,
-            decided_by=row['decided_by'] + REROUTE_SUFFIX,
+            decided_by=_register_derived_rule(conn, row, REROUTE_SUFFIX),
             rule_version=row['rule_version'], kind='llm',
             evidence=json.dumps(corrected, sort_keys=True), decided_at=now,
             verified=verified, commit=False)
@@ -236,7 +252,8 @@ def requeue_unconfirmed_security(conn: sqlite3.Connection, *, now: str,
         '       d.rule_version, d.evidence '
         '  FROM decision d '
         '  JOIN (SELECT fingerprint, MAX(id) AS newest FROM decision '
-        "        WHERE kind = 'llm' GROUP BY fingerprint) latest "
+        "        WHERE kind = 'llm' AND superseded_at IS NULL "
+        '        GROUP BY fingerprint) latest '
         '    ON latest.newest = d.id '
         " WHERE d.category = 'security' AND d.verified = 1 "
         '   AND NOT EXISTS (SELECT 1 FROM decision h '
@@ -263,14 +280,14 @@ def requeue_unconfirmed_security(conn: sqlite3.Connection, *, now: str,
         ledger_mod.append_decision(
             conn, fingerprint=row['fingerprint'], category=row['category'],
             confidence=row['confidence'],
-            decided_by=row['decided_by'] + REQUEUE_SUFFIX,
+            decided_by=_register_derived_rule(conn, row, REQUEUE_SUFFIX),
             rule_version=row['rule_version'], kind='llm',
             evidence=json.dumps(corrected, sort_keys=True), decided_at=now,
             verified=False, commit=False)
         ledger_mod.append_review_item(
             conn, fingerprint=row['fingerprint'], reason=SECURITY_RULE_REASON,
             draft_category=row['category'], draft_confidence=row['confidence'],
-            enqueued_at=now, commit=False)
+            enqueued_at=now, commit=False)  # priority 0 until the next `risk` run
     conn.commit()
     return len(rows)
 
@@ -287,7 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true',
                         help='report what would change and write nothing')
     parser.add_argument('--no-claim', action='store_true',
-                        help='skip the claim/content mismatch rule (no corpus reads)')
+                        help='skip the claim/content mismatch rule (no corpus reads); faster, but '
+                             'less conservative: it can settle rows the driver would queue')
     parser.add_argument('--requeue-security', action='store_true',
                         help='also re-open LLM security verdicts that were settled '
                              'before the rule sending every security draft to a human')

@@ -179,6 +179,11 @@ def record_triage_result(conn, fingerprint, result, *, now, register=True,
                        verify_prompt_version=result.verification.prompt_version):
         stats.decision_skipped = True
     else:
+        # Not already triaged, so any live row for this rule was verified by an older
+        # verify prompt: retire it to keep one live decision per rule identity.
+        ledger_mod.supersede_rule_decisions_for_fingerprint(
+            conn, fingerprint=fingerprint, decided_by=decided_by,
+            rule_version=rule_version, superseded_at=now, commit=False)
         ledger_mod.append_decision(
             conn, fingerprint=fingerprint, category=draft.category,
             confidence=draft.confidence, decided_by=decided_by,
@@ -254,7 +259,7 @@ _VERIFY_VERSION_PATH = '$.verification.prompt_version'
 # Done if the current verify prompt produced the verification, or if there is no
 # verification to be stale: a row with none is the ``record_triage_to_human``
 # bypass, and retrying it would re-spend a paid call the driver already gave up on.
-_VERIFY_VERSION_SQL = ('(json_extract(evidence, ?) IS NULL '
+_VERIFY_VERSION_SQL = ('(NOT json_valid(evidence) OR json_extract(evidence, ?) IS NULL '
                        ' OR json_extract(evidence, ?) = ?)')
 
 
