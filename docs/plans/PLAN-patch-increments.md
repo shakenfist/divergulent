@@ -129,8 +129,9 @@ vala-mode-el, emacs-async.
 **116 is well below the ~200 this plan was scoped against, which triggered the
 rescope its own success criteria demanded** (operator decision, 2026-12-25:
 rescope and reorder rather than abandon). The consequence is the phase order
-below: the cheap, certain wins come first, and the snapshot crawl is gated on
-whether the 154 are actually being read. A population this small does not
+below: the cheap, certain wins come first, and the anomaly phase is gated on
+whether the 154 are actually being read. The crawl itself is not gated — it
+is a precondition of the gate, which tests evidence phases 1—4 produce. A population this small does not
 justify building an archive-wide increment pipeline on momentum.
 
 One intersection worth recording, because it bounds a related worry: of the 28
@@ -196,7 +197,7 @@ never assigns a category, and no increment observation settles `security`.
 Two precisions the survey forced here. `security` *is* settled today, by the
 externally-corroborated CVE cross-reference — the documented narrow exception at
 `docs/deterministic-rules.md:39-41`, implemented as `_record_external_cve` at
-`divergulent/classify/record.py:141` and called at `:562-564` — so calling it unguessable is wrong as
+`divergulent/classify/record.py:141` and called at `:563-564` — so calling it unguessable is wrong as
 written; what is unguessable is intent from structure. And `malicious` is not a
 category at all: the enum is
 `('packaging', 'documentation', 'bugfix', 'security', 'feature', 'unknown')`
@@ -205,7 +206,8 @@ design promises of the rule engine hold here unchanged.
 
 ### Curation-side only
 
-Reconstruction needs every intermediate `.debian.tar.xz`, which means
+Reconstruction needs every intermediate upload’s `.debian.tar.xz`, the orig
+tarball it applies to and the `.dsc` that binds them, which means
 snapshot.debian.org. That is slow, and it is not something a client run can do.
 This belongs with the published-cache builder, computed once centrally, exactly
 as staleness and divergence already are. Nothing in this plan changes what a
@@ -217,9 +219,11 @@ published.
 ### Gate the crawl on shape, not on size
 
 Fetching every version of every package is not affordable and is not needed.
-The crawl is gated on the collapsed-blob shape — `series` containing exactly one
-entry beginning `debian-changes` — which is visible in the shipped source
-package even though `debian/source/local-options` is not. Packages whose carried
+The crawl is gated on the collapsed-blob shape, which is visible in the shipped
+source package even though `debian/source/local-options` is not. Phase 2
+shipped that predicate and it covers both opaque shapes, not just a series of
+exactly one entry: `_OPAQUE_SHAPES` (`divergulent/cli.py:342`) treats
+`single-blob` and `carries-blob` alike, so the crawl covers all 154 packages. Packages whose carried
 patch is merely large are a candidate extension, deferred to Future work until
 the blob population is done.
 
@@ -233,10 +237,13 @@ the blob population is done.
   `maintainer-sweep/README.md` happened because a sweep bypassed it and read
   empty HTTP bodies as negative findings.
 
-No new external dependency. snapshot.debian.org is a new *host* for the client
+No new *Python* dependency: `python-debian` already parses a `.dsc` and
+`tarfile`/`lzma` are stdlib. Reconstruction does need `dpkg-source`, from the
+system `dpkg-dev` package, which the apt path already assumes and the CI
+runner already has. snapshot.debian.org is a new *host* for the client
 to be polite to. There is no shared per-host interval table: the intervals are
-two inline dict literals, at `divergulent/cli.py:70` and
-`divergulent/cli.py:785-786`. An unlisted host already gets
+two inline dict literals, at `divergulent/cli.py:71` and
+`divergulent/cli.py:825`. An unlisted host already gets
 `min_interval = 1.0` s (`divergulent/http.py:35`), so snapshot is throttled to
 1 req/s with no change at all. An entry is needed only to choose a different
 rate, and the phase that adds one must say which and why.
@@ -251,7 +258,7 @@ depend on anyone's later behaviour, land before the crawl that does.
 |-------|-------|
 | 1. **Census write-up & ground-truth fixture** | Publish the measured census as a findings doc, and land the anacron patch as the corpus's first real-world confirmed-malicious fixture. |
 | 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over the patch names the source adapter already holds, published as a bundle field and surfaced on the divergence axis. No new fetching. |
-| 3. **Increment reconstruction** | Fetch per-upload `.debian.tar.xz` from snapshot, reconstruct trees, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
+| 3. **Increment reconstruction** | Fetch each upload's `.dsc`, `.debian.tar.xz` and orig tarball from snapshot, reconstruct trees with `dpkg-source`, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
 | 4. **Increment fingerprinting & verdict reuse** | Fingerprint increments so settled verdicts carry forward instead of the whole blob being re-queued on every upload. |
 | 5. **Baseline & anomaly observation** | Per-package change-rate distribution; observe departures from it. **Gated** — see below. |
 | 6. **Push audit** | Run `PUSH-AUDIT.md` over the accumulated diff of phases 1–5. |
@@ -283,7 +290,7 @@ independent of this plan.
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
 | 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
-| 3. Increment reconstruction | | | Not started | |
+| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | | In progress | |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
 | 5. Baseline & anomaly observation | | | Not started | |
 | 6. Push audit | - | | Not started | |
@@ -351,11 +358,12 @@ independent of this plan.
 - ~~**Is ~200 right?**~~ **Settled: no, it is 116** (plus 38 multi-patch
   blob-carriers), measured offline against the existing corpus. The sample
   over-stated by ~1.8×. This drove the rescope recorded under Phases.
-- **Should the 38 multi-patch blob-carriers be treated the same as the 116?**
-  Their count looks healthy, which arguably makes them the worse shape: a blob
-  hiding among genuine patches. They were not in the plan's original framing and
-  no phase yet distinguishes them. Phase 2 should decide whether the opacity
-  signal keys on "series is one blob" or "series contains a blob".
+- ~~**Should the 38 multi-patch blob-carriers be treated the same as the 116?**~~
+  **Settled: yes.** Phase 2 keyed the signal on "series contains a blob" and
+  renders both shapes as opaque (`_OPAQUE_SHAPES`, `divergulent/cli.py:342`),
+  while still reporting which of the two a package is. A healthy-looking count
+  with a blob hiding among genuine patches is the worse shape, not a lesser
+  one, so phase 3 crawls all 154.
 - **What is the right anomaly threshold, and is it per-package or global?**
   anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
   that routinely churns 500 lines per upload needs a different bar, and a
@@ -403,7 +411,9 @@ independent of this plan.
   rather than a defect, and recorded here because it was otherwise left in the
   pull request thread alone.
 - Share a provenance loader once a second fixture needs one. Phase 1 declined
-  this deliberately, on the grounds that one caller is not a pattern.
+  this deliberately, on the grounds that one caller is not a pattern. Phase 3
+  adds the second fixture directory, so this is now live rather than
+  hypothetical.
 
 - Extend from collapsed blobs to any package with a large carried patch, if
   phase 5's baseline proves useful on the blob population first.
