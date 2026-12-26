@@ -357,7 +357,12 @@ Each item is falsifiable and the management session runs it.
    fetches for the rows already terminal, asserted by a test that counts
    calls on a fake client.
 4. `--budget-hours 12` over a worklist of known size yields the interval the
-   documentation states; a one-file worklist is floored at 1.0 s.
+   documentation states, and both bounds hold. **Amended during 3e:** this
+   criterion said a one-file worklist is floored at 1.0 s. It is not — twelve
+   hours over three requests is far above the ceiling, so a tiny worklist is
+   *ceilinged* at 10 s, and the floor binds only past 14,400 uploads, where the
+   budget can no longer cover the work. The step tested both bounds and named
+   each for the one it exercises.
 5. An sdist built from the branch contains neither `fixtures/patches` nor
    `fixtures/uploads`.
 6. `git diff develop -- divergulent/bundle.py divergulent/sources/bundle_backed.py`
