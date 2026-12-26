@@ -322,6 +322,33 @@ disposition), so no freeze applies.
 - **Pull request.** This session has permission to push and open the pull
   request for this phase when the run finishes.
 
+### Steps 1a–1d, 2026-12-26 (AEDT)
+
+Run sequentially in plan order, each reviewed and committed before the next
+started. Writing step 1d's tests surfaced three defects in step 1c's tool, all
+three reproduced against the real corpus before being accepted and all three
+fixed with tests in a commit of their own:
+
+- **An enlarged draw did not re-weight the members already labelled.** The label
+  file is keyed to the frame by its `pin`, which carries the seed and the stratum
+  populations but not the allocation — so two frames drawn from the same ledger
+  and seed at different `--per-stratum` have identical pins. That is exactly the
+  workflow decision 8 prescribes, and the nesting property exists to support it:
+  pilot small, then enlarge, keeping the pilot's labels. But each member's
+  inclusion probability was written once and kept, so all eleven members of a
+  test frame carried the pilot's weighting after the draw grew. Re-weighting in
+  step 1f would have been wrong, silently. The frame block and the per-member
+  band, provenance and inclusion probability are now refreshed from the frame in
+  hand on every run; a matching pin guarantees the ledger has not moved, so the
+  band and provenance cannot change and only the weighting does.
+- **`--readjudicate` on a member with no first pass asked twice in a row.** A
+  second reading of a diff still on screen is not an independent one, and the
+  pilot's self-consistency number depends on independence. A re-adjudication is
+  now owed only once a first pass exists: such a member is asked once now and
+  again on a later run.
+- A frame mismatch surfaced as an uncaught traceback rather than an `error:`
+  line and exit 2. Cosmetic, fixed with the others.
+
 ## Back brief
 
 Before executing any step of this plan, please back brief the operator as to

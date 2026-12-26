@@ -130,13 +130,13 @@ class AdjudicateTestCase(testtools.TestCase):
             handle.write(text)
         return os.path.basename(path)
 
-    def _write_frame(self, bodies, seed=1, band='normal', provenance='none'):
+    def _write_frame(self, bodies, seed=1, band='normal', provenance='none', probability=0.5):
         """A frame in ``sample.py``'s shape over ``{fingerprint: patch text}``, in that order."""
         members = [{'fingerprint': fingerprint,
                     'representative_sha256': self._write_body(text),
                     'band': band,
                     'provenance': provenance,
-                    'inclusion_probability': 0.5}
+                    'inclusion_probability': probability}
                    for fingerprint, text in bodies.items()]
         with open(self.frame_path, 'w', encoding='utf-8') as handle:
             json.dump({'pin': {'seed': seed}, 'sample_size': len(members), 'members': members}, handle)
@@ -155,6 +155,18 @@ class AdjudicateTestCase(testtools.TestCase):
                 contextlib.redirect_stderr(session.stderr):
             session.status = adjudicate.main(argv)
         self.assertEqual(0, session.status, session.stderr.getvalue())
+        return session
+
+    def _run_expecting(self, status, answers, *extra):
+        """A run whose exit status is not 0, so the refusal paths can be asserted on."""
+        session = _Session(answers)
+        argv = [self.corpus_dir, '--frame', self.frame_path, '--output', self.output,
+                '--adjudicator', 'reader'] + list(extra)
+        with mock.patch('builtins.input', session.answer), \
+                contextlib.redirect_stdout(session.stdout), \
+                contextlib.redirect_stderr(session.stderr):
+            session.status = adjudicate.main(argv)
+        self.assertEqual(status, session.status, session.stderr.getvalue())
         return session
 
     def _labels(self):
@@ -213,6 +225,20 @@ class ResumeTestCase(AdjudicateTestCase):
 
         self.assertEqual([], third.prompts)
         self.assertEqual(labels, self._labels())
+
+    def test_an_undecided_member_is_not_asked_twice_in_one_session(self):
+        """A second reading of a diff still on screen is not an independent one."""
+        self._write_frame({_ALPHA: _patch('alpha')})
+
+        first = self._run(_ANSWERS, '--readjudicate', _ALPHA)
+
+        self.assertEqual({_ALPHA: 1}, self._passes())
+        self.assertEqual(1, len(first.screens))
+
+        second = self._run(_ANSWERS, '--readjudicate', _ALPHA)
+
+        self.assertEqual({_ALPHA: 2}, self._passes())
+        self.assertEqual(1, len(second.screens))
 
     def test_naming_a_member_twice_asks_for_two_further_passes(self):
         self._run(_ANSWERS * 2)
@@ -274,11 +300,33 @@ class ResumeTestCase(AdjudicateTestCase):
             before = handle.read()
         self._write_frame({_ALPHA: _patch('alpha'), 'fp-charlie': _patch('charlie')}, seed=2)
 
-        error = self.assertRaises(ValueError, self._run, [])
+        session = self._run_expecting(2, [])
 
-        self.assertIn('different frame', str(error))
+        self.assertIn('different frame', session.stderr.getvalue())
         with open(self.output, 'rb') as handle:
             self.assertEqual(before, handle.read())
+
+
+class EnlargedFrameTestCase(AdjudicateTestCase):
+    """A pilot's labels carry into a larger draw, so the larger draw's weighting must carry too."""
+
+    def test_enlarging_the_draw_reweights_the_members_already_labelled(self):
+        bodies = {_ALPHA: _patch('alpha')}
+        self._write_frame(bodies, probability=0.5)
+        self._run(_ANSWERS)
+        self.assertEqual(0.5, self._labels()[_ALPHA]['inclusion_probability'])
+
+        # The same ledger and the same seed, a bigger draw: the pin matches and the file is
+        # rightly reused, but every stratum is sampled more heavily than it was.
+        bodies[_BRAVO] = _patch('bravo')
+        self._write_frame(bodies, probability=0.125)
+        self._run(_ANSWERS)
+
+        labels = self._labels()
+        self.assertEqual(0.125, labels[_ALPHA]['inclusion_probability'])
+        self.assertEqual(1, len(labels[_ALPHA]['adjudications']))
+        with open(self.output, encoding='utf-8') as handle:
+            self.assertEqual(2, json.load(handle)['frame']['sample_size'])
 
 
 class GateInputTestCase(AdjudicateTestCase):

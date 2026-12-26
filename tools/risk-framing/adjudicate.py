@@ -38,8 +38,13 @@ Re-running against the same frame and output continues where it stopped and re-a
 already decided. ``--readjudicate FINGERPRINT`` asks for one further independent pass over that
 fingerprint, recorded alongside the first rather than replacing it; repeating the fingerprint asks
 for one more again, so a finished re-adjudication is not re-asked when the command is re-run with
-the same arguments. A re-asked item renders byte-identically to its first pass, the earlier
-answers are never shown, and nothing says which pass is which.
+the same arguments. A member that has no first pass yet is asked once now and re-asked on a later
+run, never twice in a row with the diff still on screen. A re-asked item renders byte-identically
+to its first pass, the earlier answers are never shown, and nothing says which pass is which.
+
+A larger frame drawn from the same ledger and seed contains every member of a smaller one, so a
+pilot's labels carry into the full set; the frame block and each member's inclusion probability are
+refreshed from the frame in hand, because enlarging the draw changes them.
 """
 from __future__ import annotations
 
@@ -167,7 +172,13 @@ def new_labels(frame: dict) -> dict:
 
 
 def load_labels(path: str, frame: dict) -> dict:
-    """Read an existing label file, or start one. A frame mismatch is refused, not merged."""
+    """Read an existing label file, or start one. A frame mismatch is refused, not merged.
+
+    A matching pin means the same ledger and the same seed, not the same draw size: enlarging a
+    frame keeps every earlier member but changes its stratum's inclusion probability. The frame
+    block is therefore taken from the frame in hand on every run, so a label file enlarged after a
+    pilot describes the draw it now belongs to rather than the one it started as.
+    """
     if not os.path.exists(path):
         return new_labels(frame)
     with open(path, encoding='utf-8') as handle:
@@ -175,6 +186,7 @@ def load_labels(path: str, frame: dict) -> dict:
     if state.get('pin') != frame.get('pin'):
         raise ValueError('%s was adjudicated against a different frame; labels from two frames '
                          'cannot be pooled, so use a separate output file' % path)
+    state['frame'] = new_labels(frame)['frame']
     state.setdefault('labels', {})
     return state
 
@@ -191,21 +203,32 @@ def save_labels(path: str, state: dict) -> None:
 def entry_for(state: dict, member: dict) -> dict:
     """The label entry for ``member``, created from the frame's record of it if it is new.
 
-    ``band`` and ``provenance`` are carried here for re-weighting and are never rendered.
+    ``band`` and ``provenance`` are carried here for re-weighting and are never rendered. They and
+    the inclusion probability are refreshed from the frame on every run rather than kept from the
+    first: a frame enlarged after a pilot gives its earlier members a new inclusion probability,
+    and a label weighted by the pilot's would be weighted wrongly.
     """
     entry = state['labels'].setdefault(member['fingerprint'], {})
     entry.setdefault('fingerprint', member['fingerprint'])
     entry.setdefault('representative_sha256', member['representative_sha256'])
-    entry.setdefault('band', member.get('band'))
-    entry.setdefault('provenance', member.get('provenance'))
-    entry.setdefault('inclusion_probability', member.get('inclusion_probability'))
+    entry['band'] = member.get('band')
+    entry['provenance'] = member.get('provenance')
+    entry['inclusion_probability'] = member.get('inclusion_probability')
     entry.setdefault('adjudications', [])
     return entry
 
 
-def passes_wanted(fingerprint: str, readjudicate: list[str]) -> int:
-    """How many independent passes ``fingerprint`` is meant to carry."""
-    return 1 + readjudicate.count(fingerprint)
+def passes_owed(entry: dict, fingerprint: str, readjudicate: list[str]) -> int:
+    """How many passes ``fingerprint`` still owes in THIS run.
+
+    A re-adjudication is a second, independent reading, so it is owed only once a first exists: an
+    undecided member named in ``--readjudicate`` is asked once now and again next run, rather than
+    twice in a row with the diff still on screen.
+    """
+    done = len(entry['adjudications'])
+    if not done:
+        return 1
+    return max(0, 1 + readjudicate.count(fingerprint) - done)
 
 
 def prompt(question: str, choices: dict[str, str]) -> str:
@@ -266,7 +289,7 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
     for position, member in enumerate(members, start=1):
         fingerprint = member['fingerprint']
         entry = entry_for(state, member)
-        owed = passes_wanted(fingerprint, readjudicate) - len(entry['adjudications'])
+        owed = passes_owed(entry, fingerprint, readjudicate)
         if owed <= 0:
             tally['already_done'] += 1
             continue
@@ -320,8 +343,12 @@ def main(argv=None) -> int:
         print('error: --adjudicator must name someone', file=sys.stderr)
         return 2
 
-    frame = load_frame(args.frame)
-    state = load_labels(args.output, frame)
+    try:
+        frame = load_frame(args.frame)
+        state = load_labels(args.output, frame)
+    except ValueError as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
     unknown = sorted(set(args.readjudicate) - {member['fingerprint'] for member in frame['members']})
     if unknown:
         print('error: --readjudicate names %d fingerprint(s) absent from %s' % (len(unknown), args.frame),
