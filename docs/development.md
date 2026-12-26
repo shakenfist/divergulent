@@ -142,6 +142,14 @@ workflow needs an entry. `pr-retest.yml` and `pr-re-review.yml` are
 deliberately absent: they run on `issue_comment`, not `pull_request`,
 and are covered by their own fork guards.
 
+### Installing packages in workflows
+
+Workflows install Debian packages through `shakenfist/actions/apt-install`
+(which waits for apt's locks) rather than inline `sudo apt-get`. Each such
+step carries its own `timeout-minutes` to bound that wait. A script that needs
+apt itself reads the action's `apt-get` output, as `tools/build-cache.sh` does
+via `APT_GET_SH`, and refuses to run under Actions without it.
+
 ### Automated review
 
 Once CI passes on a pull request, `shakenfist-bot` posts an automated

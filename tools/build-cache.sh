@@ -52,7 +52,19 @@ ensure_deb_src() {
         sed -n '/debian\.org/ s/^deb \(.*\)/deb-src \1/p' "$f"
     done | sort -u | sudo tee /etc/apt/sources.list.d/divergulent-deb-src.list >/dev/null
 
-    sudo apt-get update
+    # CI passes the shared wrapper from shakenfist/actions/apt-install, which
+    # waits for apt's locks and calls sudo itself.
+    if [ -z "${APT_GET_SH:-}" ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
+        echo "ERROR: APT_GET_SH is unset under CI; the apt-install action's apt-get output is missing." >&2
+        exit 1
+    fi
+    if [ -n "${APT_GET_SH:-}" ]; then
+        echo "apt-get update via $APT_GET_SH"
+        "$APT_GET_SH" update
+    else
+        echo "WARNING: apt-get update via sudo apt-get (no lock wait)" >&2
+        sudo apt-get update
+    fi
 
     if ! sources_available; then
         echo "ERROR: deb-src is still not available after attempting to enable it." >&2
