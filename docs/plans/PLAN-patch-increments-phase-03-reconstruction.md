@@ -379,10 +379,16 @@ Each item is falsifiable and the management session runs it.
     `pre-commit run --all-files` passes all seven hooks.
 11. No new file exceeds the source-size ratchet's 1,500-line limit
     unbaselined (`docs/development.md:26-33`).
-12. After 3f, `increments.jsonl` holds one terminal row per attempted
-    `(package, from_version, to_version)` and the execution notes record
-    packages, uploads, pairs, `orig-changed` pairs, failures by kind, bytes
-    and elapsed time.
+12. After 3f, every row in `increments.jsonl` is terminal, and the last row
+    for each `(package, from_version, to_version)` is its verdict; the
+    execution notes record packages, uploads, pairs, `orig-changed` pairs,
+    failures by kind, bytes and elapsed time. **Corrected after 3f:** this
+    said the file holds one row per pair. It does not and cannot. The store
+    is append-only, so a retried transient failure and a re-measured pair
+    each append rather than overwrite -- 4,086 rows for 3,950 pairs after
+    the repair pass. That is the same property that let a measurement fault
+    found after a twelve-hour run be repaired in minutes, so the criterion
+    was wrong rather than the store.
 13. `docs/` describes the increment store; `ARCHITECTURE.md` lists the new
     component and the new external host; the six master-plan corrections in
     *What the survey found* are made at source and `PLAN-patch-increments.md`
