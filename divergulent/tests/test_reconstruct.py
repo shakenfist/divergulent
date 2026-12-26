@@ -10,6 +10,7 @@ A fixture upload carries a working root backdoor as inert text. These tests
 unpack it and count its lines. Nothing here builds or runs any of it.
 """
 
+import glob
 import os
 import subprocess
 import tarfile
@@ -19,17 +20,33 @@ import testtools
 
 from divergulent import reconstruct
 from divergulent.reconstruct import OrigChanged, ReconstructionFailure, TreeDelta
+from divergulent.sources import snapshot
 
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'uploads', 'anacron')
 ORIG = os.path.join(FIXTURE_DIR, 'anacron_2.3.orig.tar.gz')
 
-# The first captured pair, whose upload introduced the backdoor. The whole
-# table of ten is reproduced elsewhere; one pair here is enough to tie these
-# rules to a real upload.
+# The first captured pair, whose upload introduced the backdoor: enough to tie
+# the single-pair behaviour to a real upload.
 FIRST_PAIR = ('2.3-45', '2.3-46')
 FIRST_PAIR_ADDED = 1502
 FIRST_PAIR_REMOVED = 186
+
+# The published increments for every captured upload of anacron, recorded in
+# docs/plans/PLAN-patch-increments.md. They are evidence to be reproduced, so a
+# disagreement is a fault in the measurement and not in these figures.
+PUBLISHED_INCREMENTS = [
+    # from        to            added  removed  changed
+    ('2.3-45',    '2.3-46',      1502,     186,    1688),
+    ('2.3-46',    '2.3-47',         5,       2,       7),
+    ('2.3-47',    '2.3-48',         0,       0,       0),
+    ('2.3-48',    '2.3-49',         0,       0,       0),
+    ('2.3-49',    '2.3-50',         0,       0,       0),
+    ('2.3-50',    '2.3-51',        25,      15,      40),
+    ('2.3-51',    '2.3-52',         1,       1,       2),
+    ('2.3-52',    '2.3-53',         0,       0,       0),
+    ('2.3-53',    '2.3-53.1',     183,    1221,    1404),
+]
 
 
 def _dsc(version):
@@ -288,6 +305,32 @@ class UploadDeltaTestCase(FixtureBackedTestCase):
         self.assertEqual(1, len(checksums))
         self.assertEqual('anacron_2.3.orig.tar.gz', checksums[0][0])
         self.assertEqual(checksums, reconstruct.orig_checksums(_dsc(FIRST_PAIR[1])))
+
+
+class PublishedIncrementsTestCase(FixtureBackedTestCase):
+    def test_every_captured_upload_reproduces_the_published_increments(self):
+        prefix, suffix = 'anacron_', '.dsc'
+        captured = [os.path.basename(path)[len(prefix):-len(suffix)]
+                    for path in sorted(glob.glob(_dsc('*')))]
+        versions = snapshot.ordered_versions(captured)
+
+        # Each upload is unpacked once and compared with both its neighbours,
+        # which is only a measurement while they all share one upstream tarball.
+        self.assertEqual(1, len({reconstruct.orig_checksums(_dsc(version)) for version in versions}))
+        scratch = self.scratch()
+        trees = {}
+        for version in versions:
+            tree = os.path.join(scratch, version)
+            self.assertEqual(tree, reconstruct.reconstruct(_dsc(version), tree))
+            self.addCleanup(reconstruct.remove_tree, tree)
+            trees[version] = tree
+
+        measured = []
+        for before, after in zip(versions, versions[1:]):
+            delta = reconstruct.tree_delta(trees[before], trees[after])
+            self.assertIsInstance(delta, TreeDelta)
+            measured.append((before, after, delta.added, delta.removed, delta.changed))
+        self.assertEqual(PUBLISHED_INCREMENTS, measured)
 
 
 class MovedOrigTestCase(ScratchTestCase):
