@@ -82,7 +82,19 @@ One screen, no arguments, no cost. It prints the data root, the residue
 how many patches the risk gate has scored and their distribution, how
 many `elevated`-or-worse patches are *still in the residue* (the line
 that tells you where to point your next hour), and how many items are
-pending human review. The last line is the cache-freshness report above.
+pending human review. The last two lines are the cache-freshness report
+above and the **corpus-coverage** line — how many of the pulled bundle's
+patched packages have actually been crawled, and how many have not:
+
+```
+corpus: 18493/18854 patched packages crawled  ⚠ 361 NOT CRAWLED -- run `divergulent-classify corpus`
+  a corpus crawl is due; new patches cannot be triaged until it runs
+```
+
+Coverage counts only pairs the *current* bundle still asks for. The
+manifest is append-only and keeps rows for versions the archive has since
+moved past, so counting its rows would report more than 100% and hide a
+shortfall behind retired versions.
 
 `status` also nags when a `record` run is due — either because a
 fingerprint has a verdict but no size tier (a ledger built before an axis
@@ -103,9 +115,9 @@ is what you want when you are auditing which rule or which LLM pass
 produced today's ledger, rather than deciding where to spend the next
 hour.
 
-## 1. Refresh the pinned snapshots (free)
+## 1. Refresh the inputs (free)
 
-Three verbs pull external data into the corpus. All three are
+Four verbs pull external data into the corpus. All four are
 **corpus-only**: they need no ledger, write no decisions, and cost
 nothing but a polite HTTP request.
 
@@ -113,7 +125,16 @@ nothing but a polite HTTP request.
 divergulent-classify popcon            # → corpus/popcon.sqlite
 divergulent-classify security-tracker  # → corpus/security_tracker.sqlite
 divergulent-classify bts               # → corpus/bts.sqlite
+divergulent-classify corpus            # → corpus/bodies/, packages.jsonl
 ```
+
+**Every input must report its staleness on the `status` screen.** This is
+a rule, not a description: the corpus crawl was for six months the only
+input refresh that was not a verb and had no status line, and it is the
+only one that silently stopped. Intake froze on 2026-06-21 and was not
+noticed until 2026-12-27, because nothing on any screen said so while the
+other three kept reporting their dates. A new input that cannot say how
+stale it is does not belong in this pipeline.
 
 Each pins the snapshot by date (`--date` overrides; `--url` points
 somewhere else). They are the inputs to the deterministic reach axis and
@@ -138,6 +159,12 @@ size, and growing past it is worth noticing once.
 
 Cadence, honestly:
 
+- `corpus` — before every `record`. It crawls the patched packages in the
+  pulled bundle that are not yet in `corpus/`, and it is resumable, so a
+  run with nothing new costs one manifest read. This is the pipeline's
+  only intake: a patch that was never crawled cannot be triaged, cannot be
+  queued, and will never appear in any count — it is absent rather than
+  pending, which is why a stall here is invisible unless `status` says so.
 - `bts` — no more than weekly. The index it downloads is rebuilt by CI
   once a week (see *What is automated* below), so pulling it daily
   re-downloads the same bytes.
@@ -225,6 +252,53 @@ them until the corpus is repaired.
 A rising count across runs, rather than one that clears, means the corpus
 is losing bodies — look at the store, not at the recorder.
 
+## 2a. `reroute` — repair decisions from stored evidence (free)
+
+```
+divergulent-classify reroute --dry-run   # report, write nothing
+divergulent-classify reroute             # apply
+```
+
+A re-READ, never a re-ASK. `triage_record` stores both the drafter's and
+the verifier's `raw_response` verbatim, so when a parsing bug has
+mis-recorded a response the answer is still on disk and costs nothing to
+recover. This verb re-parses that stored text with the current parser,
+re-routes through the same rules the driver uses, and appends a corrected
+decision where the re-parse changes something. It makes no model calls.
+
+It is **append-only** (the mis-parse stays readable in the history, and the
+correction carries `reparsed_from_decision_id`), **idempotent** (a second
+run reports zeros), and deliberately **narrow**: it touches only rows whose
+stored evidence genuinely re-parses differently. That last property is the
+important one. Re-deriving the routing of a row whose inputs have not
+changed re-litigates it against today's rules, which on this ledger would
+have moved 2,270 decisions the parser never touched — a bulk edit wearing a
+repair's name. If you want that, it is a policy decision and belongs in its
+own pass.
+
+`--requeue-security` is a second, separate repair behind its own flag. The
+rule that a `security` draft always goes to a human post-dates part of this
+ledger: 594 decisions were recorded `verified` under the older rules and
+settled without anyone looking, stating a security category on the model's
+word alone. The flag re-opens them — preserving the category, since it asks
+for confirmation rather than retracting the call — and skips any fingerprint
+a human has since decided or that is already queued. Applied 2026-12-27.
+
+Re-opening does not change what the bundle publishes, and is not meant to.
+Precedence ranks before it compares dates, so the older verified-LLM row still
+outranks the unverified row the re-queue appends, and a client goes on reading
+`security` from a `verified LLM triage` tier until a human confirms it. That is
+deliberate: an unverified LLM row ranks *below* a heuristic, so demoting these
+would hand the verdict to whatever rule last spoke, which for 489 of the 594 is
+`unknown` — hiding a security signal from every client for as long as the queue
+takes to drain. The re-queue buys a human looking; it does not buy a retraction,
+and anything that reads the ledger to ask "what has nobody confirmed?" must ask
+the `review_queue`, not the verdict.
+
+It corrects the stored evidence even when the routing comes out the same,
+because that evidence is what the calibration pass reads: a row claiming the
+verifier refused when it agreed would quietly poison the measurement.
+
 ## 3. `risk` — the security-risk gate (costs LLM budget)
 
 ```
@@ -308,6 +382,31 @@ Both record byte-identical verdicts against the same ledger, so they are
 interchangeable; pick whichever suits the session. Human verdicts are
 signed with Sigstore and top the precedence order — nothing outranks
 them.
+
+**Review is blind by default, from 2026-12-27.** Neither front-end shows
+you the LLM's drafted category, its reasoning, the routing reason, or the
+author's DEP-3 claim until your verdict is recorded; then all of it is
+revealed, including whether the model agreed with you. `--anchored`
+restores the old behaviour for a session that wants it.
+
+The reason is measurement. The agreement rates this pipeline is tuned
+against were gathered from reviews that *showed* the draft first, with
+`accept` offered as the pre-selected default — so they measure agreement
+with an anchor present, which is an upper bound on independent agreement
+and not the quantity the filter should be tuned on. The claim is withheld
+for the same reason: a claim/content mismatch is about a third of the
+queue, and the header is the anchor exactly where it matters most.
+
+Every verdict records which regime produced it, in the decision's
+evidence as `review_methodology` (`blind` or `anchored`), and the cutover
+date is in `meta.human_review_blind_since`. **Verdicts recorded before
+the cutover carry no marker and are to be read as `anchored`** — they
+are signed and cannot be re-attributed, so absent means anchored. There
+are 424 of them.
+
+Two things blinding cannot hide, so do not read it as more than it is: a
+patch that touches `debian/changelog` or adds a patch file shows that
+text as diff content, and the diff is the thing you are judging.
 
 **Your Sigstore identity becomes public.** Signing binds the decision to
 the OIDC identity you authenticated with — an email address — and that
