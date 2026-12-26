@@ -4,6 +4,8 @@ Recovers, for each opaque source package, how much upstream source every one of
 its uploads changed, by rebuilding consecutive uploads from
 snapshot.debian.org and comparing the trees. This is a measurement tool, not
 shipped client code: no ledger writes, no scoring, nothing a client fetches.
+How to read the results, and why they look as they do, is in
+[the increment store](../../docs/increment-store.md).
 
 ## crawl.py
 
@@ -30,7 +32,7 @@ PYTHONPATH=. python3 tools/increments/crawl.py \
 | `--budget-hours` | 12 | hours to spread the requests over |
 | `--limit` | all | crawl only the first N packages in name order |
 | `--max-bytes-total` | 2 GiB | refuse to fetch past this many bytes in one run |
-| `--max-extract-bytes` | 256 MiB | refuse an upload declaring more content than this |
+| `--max-extract-bytes` | 256 MiB | refuse an upload declaring more content than this; one file may not exceed the 64 MiB a single HTTP response carries, and an upload declaring one is refused outright rather than left as a download to retry |
 | `--cache-dir` | the project default | where the index responses are cached |
 | `--quiet` | off | suppress progress output |
 
@@ -61,7 +63,7 @@ deserves -- `--budget-hours 0.5` -- rather than the default.
 |-------|---------|
 | `state` | `delta`, `orig-changed`, `error`, or `no-pairs` for a package with fewer than two uploads |
 | `added`, `removed`, `changed`, `binary_files` | the measurement, for a `delta` row; `changed` is added plus removed |
-| `from_origs`, `to_origs` | each upload's upstream tarballs and their checksums, for an `orig-changed` row; a SHA-256 for a `3.0` upload and an MD5 for a `1.0` one, which carries no other, and only ever compared with the other upload's |
+| `from_origs`, `to_origs` | each upload's upstream tarballs and their checksums, for an `orig-changed` row; the algorithm is the strongest the two uploads have in common, so a pair reaching back before the archive recorded more than an MD5 is compared, and reported, on MD5s |
 | `error` | why the pair could not be measured, for an `error` row |
 
 Every field is present in every row, null where it does not apply. A pair that

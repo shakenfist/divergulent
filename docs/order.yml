@@ -12,3 +12,4 @@
 - workflow.md: The processing workflow
 - deterministic-rules.md: The deterministic rules
 - patch-classification.md: Patch classification
+- increment-store.md: The increment store
