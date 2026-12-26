@@ -388,6 +388,45 @@ class SampleCliTestCase(SampleTestCase):
         self.assertIn('error: unknown provenance', stderr)
         self.assertFalse(os.path.exists(output))
 
+    def test_a_frame_with_no_members_is_not_written(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'frame.json')
+
+        status, stderr = self._main(corpus_dir, '--output', output, '--per-stratum', '1', '--target', '*/*=0')
+
+        self.assertEqual(2, status)
+        self.assertIn('no members', stderr)
+        self.assertFalse(os.path.exists(output))
+
+    def test_an_unwritable_output_is_an_error_line_and_leaves_nothing_behind(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'no-such-dir', 'frame.json')
+
+        status, stderr = self._main(corpus_dir, '--output', output, '--per-stratum', '1')
+
+        self.assertEqual(2, status)
+        self.assertIn('error:', stderr)
+
+    def test_an_unknown_provenance_detail_is_refused_by_the_real_guard(self):
+        corpus_dir = self._build_corpus()
+        conn = self._open_ledger(corpus_dir)
+        _observe_provenance(conn, _PLAIN[0], 'cve-maybe')
+
+        with self.assertRaises(ValueError) as caught:
+            sample.build_frame(corpus_dir, 1)
+        self.assertIn('cve-maybe', str(caught.exception))
+
+    def test_an_index_with_no_snapshot_date_is_refused(self):
+        corpus_dir = self._build_corpus()
+        conn = sqlite3.connect(os.path.join(corpus_dir, 'bts.sqlite'))
+        conn.execute('DELETE FROM bts_meta')
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(ValueError) as caught:
+            sample.build_frame(corpus_dir, 1)
+        self.assertIn('no snapshot_date', str(caught.exception))
+
     def test_a_negative_target_can_never_reach_the_draw(self):
         corpus_dir = self._build_corpus()
 

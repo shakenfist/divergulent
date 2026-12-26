@@ -252,11 +252,20 @@ def main(argv=None) -> int:
     except (OSError, ValueError, sqlite3.Error) as exc:
         print('error: %s' % exc, file=sys.stderr)
         return 2
+    if not frame['members']:
+        print('error: the targets select no members; refusing to write an empty frame', file=sys.stderr)
+        return 2
     print_summary(frame)
 
-    with open(args.output, 'w', encoding='utf-8') as handle:
-        json.dump(frame, handle, sort_keys=True, indent=2)
-        handle.write('\n')
+    temporary = '%s.partial' % args.output
+    try:
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            json.dump(frame, handle, sort_keys=True, indent=2)
+            handle.write('\n')
+        os.replace(temporary, args.output)
+    except OSError as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
     print('\nwrote the sampling frame to %s' % args.output)
     return 0
 

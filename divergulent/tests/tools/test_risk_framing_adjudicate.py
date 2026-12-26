@@ -140,7 +140,8 @@ class AdjudicateTestCase(testtools.TestCase):
                     'inclusion_probability': probability}
                    for fingerprint, text in bodies.items()]
         with open(self.frame_path, 'w', encoding='utf-8') as handle:
-            json.dump({'pin': {'seed': seed}, 'sample_size': len(members), 'members': members}, handle)
+            pin = dict(adjudicate.live_ledger_pin(os.path.join(self.corpus_dir, 'ledger.sqlite')), seed=seed)
+            json.dump({'pin': pin, 'sample_size': len(members), 'members': members}, handle)
 
     def _observe(self, fingerprint, kind, detail, observed_by, evidence=None):
         ledger.append_observation(
@@ -197,6 +198,48 @@ class AdjudicateTestCase(testtools.TestCase):
             session = self._run_expecting(2, [], *extra, **kwargs)
             self.assertIn('error:', session.stderr.getvalue())
             self.assertFalse(os.path.exists(self.output))
+
+    def test_a_member_without_its_weighting_fields_is_refused(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        for key in ('band', 'provenance', 'inclusion_probability'):
+            with open(self.frame_path, encoding='utf-8') as handle:
+                frame = json.load(handle)
+            del frame['members'][0][key]
+            broken = os.path.join(os.path.dirname(self.frame_path), 'broken.json')
+            with open(broken, 'w', encoding='utf-8') as handle:
+                json.dump(frame, handle)
+
+            session = self._run_expecting(2, [], frame=broken)
+
+            self.assertIn(key, session.stderr.getvalue())
+            self.assertFalse(os.path.exists(self.output))
+
+    def test_a_ledger_that_has_moved_since_the_frame_was_drawn_is_refused(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        self._observe('fp1', 'generated-content', 'marked', 'someone')
+        self.conn.commit()
+
+        session = self._run_expecting(2, [])
+
+        self.assertIn('has changed since the frame was drawn', session.stderr.getvalue())
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_a_corpus_dir_without_bodies_is_refused(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        shutil.rmtree(os.path.join(self.corpus_dir, 'bodies'))
+
+        session = self._run_expecting(2, [])
+
+        self.assertIn('bodies', session.stderr.getvalue())
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_an_unwritable_output_is_a_clean_error(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        output = os.path.join(os.path.dirname(self.frame_path), 'no-such-dir', 'labels.json')
+
+        session = self._run_expecting(2, _ANSWERS * 2, output=output)
+
+        self.assertIn('error:', session.stderr.getvalue())
 
     def test_a_blank_adjudicator_is_refused(self):
         self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
@@ -453,6 +496,8 @@ class BlindingTestCase(AdjudicateTestCase):
         ledger.append_review_item(
             self.conn, fingerprint=_ALPHA, reason=reasoning, draft_category=category,
             draft_confidence='medium', enqueued_at=_WHEN)
+        # Re-pin: the frame must describe the ledger as it now stands.
+        self._write_frame({_ALPHA: _patch('alpha', header=header)}, band=band, provenance=provenance)
 
         session = self._run(_ANSWERS)
         # A further pass, when there is an earlier one on disk that could be echoed back.

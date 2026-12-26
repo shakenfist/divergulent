@@ -29,10 +29,13 @@ Every database is opened read-only; the only write is ``--output``, rewritten at
 each answer so an interrupted session loses at most the item in hand. No ledger write, no network
 and no model call.
 
-Pooling pilot and full-set labels needs both draws from one snapshot of the ledger: the label file's
-pin includes the ledger mtime and live observation counts, so any gate run in between makes
-``load_labels`` refuse the file. Copy ``corpus/ledger.sqlite`` aside and point both ``sample.py`` runs
-and this tool at that copy.
+Pooling pilot and full-set labels needs both draws from one snapshot of the ledger. The frame's pin
+includes the ledger mtime and live observation counts; this tool re-reads both at startup and refuses
+a ledger that no longer matches, because live generated-content marks change what an item renders as.
+``load_labels`` likewise refuses a label file pinned to a different frame. To work from a snapshot,
+make a directory holding a copy of ``ledger.sqlite`` and a symlink to ``bodies/`` (plus, for
+``sample.py``, ``fingerprints.sqlite``, ``security_tracker.sqlite`` and ``bts.sqlite``), and pass that
+directory as ``corpus_dir`` to both tools.
 
 Run from the repository root with ``PYTHONPATH=.``.
 
@@ -124,6 +127,30 @@ def read_marks(ledger_path: str) -> dict[str, dict]:
         return generated.generated_marks(conn)
 
 
+def live_ledger_pin(ledger_path: str) -> dict:
+    """The ledger half of a frame's pin, read now: mtime and per-kind live observation counts."""
+    with connect_read_only(ledger_path) as conn:
+        conn.execute('BEGIN')
+        counts = {row['kind']: row['n'] for row in conn.execute(
+            'SELECT kind, COUNT(*) AS n FROM observation WHERE superseded_at IS NULL GROUP BY kind')}
+        mtime = os.path.getmtime(ledger_path)
+        conn.rollback()
+    return {
+        'ledger_mtime': datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone.utc).isoformat(),
+        'live_observation_counts': counts,
+    }
+
+
+def check_ledger_pin(ledger_path: str, frame: dict) -> None:
+    """Refuse a ledger that has moved since the frame was drawn."""
+    live = live_ledger_pin(ledger_path)
+    pinned = frame.get('pin', {})
+    moved = [key for key in live if pinned.get(key) != live[key]]
+    if moved:
+        raise ValueError('%s has changed since the frame was drawn (%s); re-run sample.py, or point both '
+                         'tools at an unchanging snapshot' % (ledger_path, ', '.join(moved)))
+
+
 def gate_diff(patch_text: str, mark_files: list[dict] | None = None) -> GateDiff:
     """The gate's own rendering of one patch: claim-stripped, projected if marked, then capped.
 
@@ -165,6 +192,7 @@ def load_frame(path: str) -> dict:
         raise ValueError('%s: no members; is this a sample.py frame?' % path)
     for member in members:
         missing = [key for key in ('fingerprint', 'representative_sha256') if not member.get(key)]
+        missing += [key for key in ('band', 'provenance', 'inclusion_probability') if key not in member]
         if missing:
             raise ValueError('%s: a member is missing %s' % (path, ', '.join(missing)))
     return frame
@@ -247,10 +275,11 @@ def passes_owed(entry: dict, fingerprint: str, readjudicate: list[str]) -> int:
 
 def prompt(question: str, choices: dict[str, str]) -> str:
     """Ask until one of ``choices`` or a control key comes back; raise :class:`Quit` on quit or EOF."""
-    keys = '/'.join('[%s]%s' % (key, value[1:]) for key, value in choices.items())
+    keys = '/'.join('%s (%s)' % (value, key) for key, value in choices.items())
+    controls = ', '.join('%s (%s)' % (name, key) for key, name in _CONTROLS.items())
     while True:
         try:
-            answer = input('%s\n  %s, [s]kip, [q]uit: ' % (question, keys)).strip().lower()
+            answer = input('%s\n  %s, %s: ' % (question, keys, controls)).strip().lower()
         except EOFError:
             print()
             raise Quit()
@@ -377,7 +406,8 @@ def main(argv=None) -> int:
     try:
         frame = load_frame(args.frame)
         state = load_labels(args.output, frame)
-    except (OSError, ValueError) as exc:
+        check_ledger_pin(os.path.join(args.corpus_dir, 'ledger.sqlite'), frame)
+    except (OSError, ValueError, sqlite3.Error) as exc:
         print('error: %s' % exc, file=sys.stderr)
         return 2
     unknown = sorted(set(args.readjudicate) - {member['fingerprint'] for member in frame['members']})
@@ -393,6 +423,9 @@ def main(argv=None) -> int:
         save_labels(args.output, state)
         print('\nstopped; %s holds every answer given' % args.output)
         return 0
+    except (OSError, sqlite3.Error) as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
     print_tally(tally, state, frame, args.output)
     return 0
 
