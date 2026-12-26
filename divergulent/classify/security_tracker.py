@@ -44,12 +44,10 @@ import argparse
 import datetime
 import json
 import os
-import shutil
 import sqlite3
 import tempfile
-import urllib.request
 
-from divergulent.http import DEFAULT_USER_AGENT
+from divergulent.classify import fetch
 
 # The Security Tracker publishes the whole database as one JSON document at a
 # stable URL. Overridable for a mirror or a hand-hosted snapshot, like popcon.
@@ -57,6 +55,11 @@ SECURITY_TRACKER_URL = 'https://security-tracker.debian.org/tracker/data/json'
 SECURITY_TRACKER_FILENAME = 'security_tracker.sqlite'
 DEFAULT_RELEASE = 'trixie'
 _FETCH_TIMEOUT = 120
+# The whole tracker document is parsed into memory by ``json.load``, so this
+# ceiling bounds the parse as well as the disk write. It sits a few times over
+# the real artifact (~30 MB at the time of writing) so an ordinary year of
+# growth never trips it, and well under what would exhaust a curation host.
+MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024
 
 
 def default_security_tracker_path(corpus_dir: str) -> str:
@@ -118,10 +121,8 @@ def parse_tracker_json(data: object, *, release: str = DEFAULT_RELEASE) -> list[
 
 
 def _download(url: str, dest_path: str) -> None:
-    """Fetch ``url`` to ``dest_path`` (injectable seam; default uses urllib)."""
-    request = urllib.request.Request(url, headers={'User-Agent': DEFAULT_USER_AGENT})
-    with urllib.request.urlopen(request, timeout=_FETCH_TIMEOUT) as response, open(dest_path, 'wb') as out:
-        shutil.copyfileobj(response, out)
+    """Fetch ``url`` to ``dest_path`` (injectable seam; bounded, see ``fetch``)."""
+    fetch.download(url, dest_path, max_bytes=MAX_SNAPSHOT_BYTES, timeout=_FETCH_TIMEOUT)
 
 
 def write_snapshot(path: str, rows: list[tuple[str, str, str, str | None]], *,
