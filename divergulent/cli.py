@@ -1270,7 +1270,8 @@ def _show_command(args):
     package = patches.details(source_name, str(source_version))
     # The shape comes from summary(), which sees the API's own series length; a
     # series rendered short of it cannot be told from a clean one by the names
-    # alone. The series response is cached, so this makes no further request.
+    # alone. The series response is cached on success, so this is normally free; a
+    # version that failed to resolve is not cached and is requested again.
     summary = DivergenceSummary(
         source_package=source_name, version=str(source_version), source_format=package.source_format,
         total=len(package.patches), state=package.state,

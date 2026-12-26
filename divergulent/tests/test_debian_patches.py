@@ -174,6 +174,13 @@ class SeriesShapeTestCase(testtools.TestCase):
         names = ['0001-fix.patch', 'debian-changes-1.3.9-6.1.patch', 'README.patch']
         self.assertEqual(PatchSeriesShape.CARRIES_BLOB, series_shape(names, 3))
 
+    def test_all_generated_multi_entry_series_carries_blob(self):
+        names = ['debian-changes-1.0-1', 'debian-changes-1.0-2', 'debian-changes-1.0-3']
+        self.assertEqual(PatchSeriesShape.CARRIES_BLOB, series_shape(names, 3))
+
+    def test_non_list_series_is_unknown(self):
+        self.assertEqual(PatchSeriesShape.UNKNOWN, series_shape('a.patch', 7))
+
     def test_fully_rendered_maintained_series_is_no_blob(self):
         self.assertEqual(PatchSeriesShape.NO_BLOB, series_shape(['a.patch', 'b.patch'], 2))
 
@@ -306,6 +313,10 @@ class SummaryTestCase(testtools.TestCase):
         summary = DebianPatchesSource(http).summary('foo', '1.2-1')
         self.assertEqual(DivergenceState.CLEAN, summary.state)
         self.assertEqual(PatchSeriesShape.NO_BLOB, summary.shape)
+
+    def test_empty_render_with_positive_count_is_unknown_shape(self):
+        http = FakeHttp(json_by_key={'foo:1.2-1': {'format': '3.0 (quilt)', 'count': 12, 'patches': []}})
+        self.assertEqual(PatchSeriesShape.UNKNOWN, DebianPatchesSource(http).summary('foo', '1.2-1').shape)
 
     def test_shape_of_native_package_is_no_blob(self):
         http = FakeHttp(json_by_key={'foo:1.2': {'format': '3.0 (native)', 'patches': []}})

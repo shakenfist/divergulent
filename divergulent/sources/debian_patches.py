@@ -52,7 +52,7 @@ class DivergenceState(enum.Enum):
 
 class PatchSeriesShape(enum.Enum):
     SINGLE_BLOB = 'single-blob'      # the whole Debian delta is one generated patch
-    CARRIES_BLOB = 'carries-blob'    # a generated patch among maintained ones
+    CARRIES_BLOB = 'carries-blob'    # a generated patch in a series of several
     NO_BLOB = 'no-blob'              # every patch in the series is a maintained one
     UNKNOWN = 'unknown'              # unresolved, not a quilt series, or a series not seen whole
 
@@ -138,10 +138,10 @@ def series_shape(names: Sequence[Any], count: int | None = None) -> PatchSeriesS
     length. A collapsed patch among the names rendered settles the question
     whether or not the rest of the series was rendered; its absence settles
     nothing unless the whole series was seen, so a partial series with no
-    collapsed patch in it is UNKNOWN and never NO_BLOB. A malformed entry (not a
-    string) leaves the series unreadable, so that is UNKNOWN too.
+    collapsed patch in it is UNKNOWN and never NO_BLOB. A malformed series (not a
+    list) or entry (not a string) is unreadable, so that is UNKNOWN too.
     """
-    if not all(isinstance(name, str) for name in names):
+    if not isinstance(names, (list, tuple)) or not all(isinstance(name, str) for name in names):
         return PatchSeriesShape.UNKNOWN
     truncated = _series_truncated(names, count)
     if any(is_collapsed_patch(name) for name in names):
@@ -259,8 +259,18 @@ class DebianPatchesSource:
             # A native or clean package has no series to collapse; a package we
             # could not resolve has a series we know nothing about.
             total = 0
-            shape = PatchSeriesShape.UNKNOWN if state == DivergenceState.UNKNOWN else PatchSeriesShape.NO_BLOB
+            shape = PatchSeriesShape.NO_BLOB
+            if state == DivergenceState.UNKNOWN:
+                shape = PatchSeriesShape.UNKNOWN
+            elif state == DivergenceState.CLEAN and self._count_exceeds(info, names):
+                # Rendered empty but the API reports patches: the series was not seen.
+                shape = PatchSeriesShape.UNKNOWN
         return DivergenceSummary(source_package, version, source_format, total, state, shape)
+
+    @staticmethod
+    def _count_exceeds(info: dict, names) -> bool:
+        count = info.get('count')
+        return isinstance(count, int) and count > len(names)
 
     @staticmethod
     def _patch_count(info: dict, names) -> int:

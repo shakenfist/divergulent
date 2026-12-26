@@ -298,6 +298,9 @@ criterion froze; the items below say which files are **expected** to change.
 Filled in as the phase runs: steps taken out of order, decisions that changed,
 CI links and results, and the date with its timezone.
 
+- Review departure, 2026-12-26 (+1100): `AGENTS.md` changed despite done-criterion 9,
+  to keep its summary() sentence true now that the shape comes from the same response.
+
 - Planned 2026-12-26 (+1100). Phase 1 closed out in the preceding commit;
   its `AGENTS.md` breach was waived in writing and its undispositioned review
   items recorded as Future work rather than silently dropped.
