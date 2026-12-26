@@ -494,6 +494,50 @@ Each item is falsifiable and the management session runs it.
   `orig-changed` row whose two sides name the same file with digests of
   different lengths.
 
+- **The crawl ran 2026-12-26 19:16 to 2026-12-27 07:09 AEDT, 11 h 53 m,
+  exit 0** -- inside the twelve-hour budget rather than past it, because
+  cached index responses and already-terminal rows meant fewer requests than
+  the 12,306 planned. Derived interval 3.51 s. It enumerated 4,102 uploads
+  across 153 packages and fetched 2,952,713,793 bytes.
+
+  | | |
+  |---|---|
+  | Pairs | 3,950 |
+  | Measured | 2,366 |
+  | Orig changed | 1,380 |
+  | Errors | 203 |
+  | No pairs | 1 |
+
+  Errors by kind: 98 `refused`, 70 `reconstruct-failed`, 32 `fetch-failed`,
+  3 `no-dsc`.
+
+- **The repair pass cost 1 MB and no meaningful traffic**, which is the
+  clearest vindication of decision 9's separate, append-only store. The 53
+  rows carrying the mixed-digest signature were deleted and re-crawled; all
+  53 re-measured, every file came from disk, and the index responses were
+  still inside their caches. Because fetching and measuring are separate, a
+  measurement bug found after a twelve-hour run costs minutes to repair
+  rather than another run. The same pass retried the transient failures and
+  resolved 92 of them, which is why `fetch-failed` fell from 124 to 32.
+
+- **98 refused pairs are two packages, and the limit is in shared code.**
+  `mono` and `ncbi-tools6` declare origs of 81.5 MB and 170 MB, past the
+  64 MiB a single buffered response may carry, so their entire upload
+  histories are unmeasurable. The crawl records each as a terminal row
+  naming the file and both sizes, so the limit is explicit in the data
+  rather than a silent gap. Filed as issue #184; streaming a response to
+  disk is out of this phase's scope, which changed nothing about what a
+  client fetches.
+
+- **The measured distribution supports the plan's premise.** Of 2,366
+  measured pairs, 1,107 -- 46.8% -- changed no upstream source line at all,
+  the median is 2 lines, the 75th percentile 53, the 90th 1,001, the 99th
+  15,267 and the maximum 618,510. The anacron backdoor's 1,688 lines sits
+  just above the 90th percentile, which is the number phase 5 has to reckon
+  with: a threshold on size alone would also catch roughly a tenth of
+  ordinary uploads, so the increment is a useful signal but not a
+  discriminator on its own.
+
 ## Back brief
 
 Before any step runs, the implementing session puts these to Mikal in one
