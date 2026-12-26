@@ -28,6 +28,9 @@ from divergulent.dep3 import BugRef
 # ---------------------------------------------------------------------------
 
 CLAIM_RULE_VERSION = 1
+# Not bumped for the CVE bounds below: no issued id exceeds ten digits and no real
+# header cites more than MAX_CVES_PER_HEADER, so the extracted set is unchanged on
+# real data. See docs/deterministic-rules.md.
 
 # ---------------------------------------------------------------------------
 # CVE pattern (NIST canonical form).
@@ -43,7 +46,8 @@ _CVE_RE = re.compile(r'CVE-\d{4}-\d{4,10}(?!\d)', re.IGNORECASE)
 
 # The most CVE ids read from one patch header. A real patch cites a handful; a
 # header citing more than this is not a patch we can usefully cross-reference,
-# and the excess is dropped rather than queried.
+# and the excess is dropped rather than queried. A capped header's claim is
+# therefore deliberately partial.
 MAX_CVES_PER_HEADER = 32
 
 # ---------------------------------------------------------------------------
@@ -209,7 +213,7 @@ def _extract_cves(header_text: str) -> list[str]:
 
     At most :data:`MAX_CVES_PER_HEADER`: every id extracted becomes a Security
     Tracker lookup and can land in a stored reason string, and the header is
-    author-controlled.
+    author-controlled. A capped header is reported as partial, not complete.
     """
     seen: dict[str, None] = {}
     for m in _CVE_RE.finditer(header_text):

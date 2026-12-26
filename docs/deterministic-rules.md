@@ -673,6 +673,11 @@ numbers against a BTS snapshot):
   boilerplate) far outnumber the sinister one.
 - **Unknown** — the snapshot cannot answer: no decision at all.
 
+Claimed CVE ids are matched as `CVE-YYYY-N{4,10}` (an over-long digit run
+is rejected, not clipped), and at most 32 are read from one header; a
+capped claim is partial. Neither changes the extracted set on real corpus
+data, so `CLAIM_RULE_VERSION` is not bumped.
+
 Verdicts carry the snapshot identity and a freshness horizon (30
 days); past it, the recorder re-verifies and retracts a
 corroboration the tracker no longer supports. The tier is a scalpel,

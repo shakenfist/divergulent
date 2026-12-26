@@ -56,8 +56,8 @@ from dataclasses import dataclass
 from divergulent.classify import fingerprint as fp
 from divergulent.classify import generated as generated_mod
 from divergulent.classify import ledger as ledger_mod
-from divergulent.classify import terminal as terminal_mod
 from divergulent.classify import measure
+from divergulent.classify import terminal as terminal_mod
 from divergulent.classify.claim import extract_claim
 from divergulent.dep3 import BugRef
 

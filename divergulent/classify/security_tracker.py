@@ -13,6 +13,10 @@ rebuilt-from-corpus index: it is refreshed on its own slow cadence and must
 survive a corpus rebuild. Curation-side only -- no client command imports
 ``classify/``.
 
+The snapshot is unsigned and, unlike the BTS index, is POSITIVE evidence: a
+forged row can settle a category. The default HTTPS origin is the control, and a
+mirrored ``--url`` export is a stronger trust decision than a mirrored BTS index.
+
 The tracker JSON is shaped::
 
     {

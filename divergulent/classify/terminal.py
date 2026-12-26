@@ -12,24 +12,24 @@ in one place.
 """
 from __future__ import annotations
 
-import re
-
-# C0 and C1 control characters, except the tab and newline a diff legitimately
-# contains. Everything shown through the pager is patch text somebody else wrote,
-# and a terminal acts on these: cursor movement rewrites what the reviewer has
-# already read, and an OSC sequence can address the terminal emulator itself.
-_CONTROL_CHARS_RE = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+# Tab and newline are what a diff is made of; everything else that is not
+# printable is escaped. That is wider than C0/C1: bidi overrides (U+202A-202E,
+# U+2066-2069, the Trojan Source vector), zero-width characters and the tag block
+# reorder or hide text without moving the cursor.
+_KEEP = frozenset('\t\n')
 
 
 def sanitise(text: str) -> str:
     """Render control characters as ``<U+XXXX>`` for display.
 
-    The same shape as ``injection._visible``, and for the same reason: a
-    reviewer adjudicating a hostile patch must be able to SEE what is in it, so
-    the characters are made legible rather than dropped. Tab and newline are
-    left alone -- a diff is made of them.
+    Escapes every character for which ``str.isprintable()`` is false, as
+    ``injection._visible`` does, and for the same reason: a reviewer
+    adjudicating a hostile patch must be able to SEE what is in it, so the
+    characters are made legible rather than dropped. Tab and newline are left
+    alone -- a diff is made of them. CR is escaped deliberately, since it
+    rewrites the current line; a CRLF diff therefore shows a marker per line.
     """
-    return _CONTROL_CHARS_RE.sub(lambda match: '<U+%04X>' % ord(match.group(0)), text)
+    return ''.join(char if char in _KEEP or char.isprintable() else '<U+%04X>' % ord(char) for char in text)
 
 
 def default_pager(less_path: "str | None") -> str:

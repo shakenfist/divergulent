@@ -127,8 +127,11 @@ a per-source ceiling sized against the real artifact (128 MB for the
 tracker JSON, 64 MB for `by_inst` and for the compressed BTS index, which
 is refused again past 256 MB *decompressed*), and a refusal removes the
 partial file rather than leaving something that would parse short. `--url`
-accepts `http`, `https` and `file` and nothing else, so a mirrored export
-on disk still works. If a pull starts refusing because an artifact has
+accepts `http`, `https` and `file` and nothing else (a redirect into any
+other scheme is refused too), so a mirrored export on disk still works. The
+two are not equal trust decisions: the BTS index is negative evidence, but a
+forged Security Tracker row can settle a category, so the default HTTPS origin
+is the control there and a hand-mirrored tracker export is the stronger choice. If a pull starts refusing because an artifact has
 genuinely outgrown its ceiling, raise that constant in the module rather
 than working around it — the ceiling is a statement about the artifact's
 size, and growing past it is worth noticing once.

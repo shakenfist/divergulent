@@ -31,6 +31,12 @@ class SanitiseTestCase(testtools.TestCase):
         self.assertNotIn('\x9b', out)
         self.assertIn('<U+009B>', out)
 
+    def test_bidi_zero_width_and_tag_characters_are_made_visible(self):
+        for char, tag in (('\u202e', '<U+202E>'), ('\u200b', '<U+200B>'), ('\U000e0041', '<U+E0041>')):
+            out = terminal.sanitise('a%sb' % char)
+            self.assertNotIn(char, out)
+            self.assertIn(tag, out)
+
     def test_tabs_and_newlines_are_left_alone(self):
         # A diff is made of these, and mangling them would make the patch
         # unreadable, which is its own kind of unsafe.

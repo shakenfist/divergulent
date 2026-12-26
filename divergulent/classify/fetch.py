@@ -51,6 +51,10 @@ def download(url: str, dest_path: str, *, max_bytes: int, timeout: float,
     caller that ignores the exception cannot go on to parse a truncated snapshot.
     The limit is checked against what has been WRITTEN rather than a declared
     ``Content-Length``, which the sender chooses.
+
+    ``dest_path`` must be a scratch path the caller owns: any file there is
+    removed on failure. A redirect is followed only to an allowed scheme, since
+    urllib would otherwise follow one into ``ftp``.
     """
     scheme = urllib.parse.urlsplit(url).scheme.lower()
     if scheme not in ALLOWED_SCHEMES:
@@ -62,6 +66,9 @@ def download(url: str, dest_path: str, *, max_bytes: int, timeout: float,
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response, \
                 open(dest_path, 'wb') as out:
+            final_scheme = urllib.parse.urlsplit(response.geturl()).scheme.lower()
+            if final_scheme not in ALLOWED_SCHEMES:
+                raise ValueError('refusing %r: it redirected to scheme %r' % (url, final_scheme))
             while True:
                 chunk = response.read(_CHUNK_BYTES)
                 if not chunk:
