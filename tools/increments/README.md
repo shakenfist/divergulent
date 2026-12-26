@@ -38,7 +38,7 @@ PYTHONPATH=. python3 tools/increments/crawl.py \
 
 Every package's version list is enumerated before anything is downloaded, at
 the project's default rate. That gives the number of uploads, and so the
-requests still to come -- a file index, a `.dsc` and a packaging tarball each,
+requests still to come -- a file index, a `.dsc` and the packaging files each,
 with one upstream tarball shared by the uploads built from it. The budget
 divided by that is the interval between requests, never faster than 1 s and
 never slower than 10 s, applied as a `snapshot.debian.org` entry in the HTTP
@@ -61,7 +61,7 @@ deserves -- `--budget-hours 0.5` -- rather than the default.
 |-------|---------|
 | `state` | `delta`, `orig-changed`, `error`, or `no-pairs` for a package with fewer than two uploads |
 | `added`, `removed`, `changed`, `binary_files` | the measurement, for a `delta` row; `changed` is added plus removed |
-| `from_origs`, `to_origs` | each upload's upstream tarballs and their checksums, for an `orig-changed` row |
+| `from_origs`, `to_origs` | each upload's upstream tarballs and their checksums, for an `orig-changed` row; a SHA-256 for a `3.0` upload and an MD5 for a `1.0` one, which carries no other, and only ever compared with the other upload's |
 | `error` | why the pair could not be measured, for an `error` row |
 
 Every field is present in every row, null where it does not apply. A pair that

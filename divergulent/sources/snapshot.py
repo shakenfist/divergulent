@@ -44,6 +44,10 @@ SRCFILES_NAMESPACE = 'snapshot-srcfiles'
 VERSIONS_TTL_SECONDS = 24 * 60 * 60
 SRCFILES_TTL_SECONDS = 30 * 24 * 60 * 60
 
+# Preferred first: a ``3.0`` upload carries both fields, a ``1.0`` upload only
+# the second.
+_DSC_CHECKSUM_FIELDS = (('Checksums-Sha256', 'sha256'), ('Files', 'md5sum'))
+
 DSC_SUFFIX = '.dsc'
 DEBIAN_TARBALL_MARKER = '.debian.tar.'
 # An upstream tarball is ``<pkg>_<ver>.orig.tar.<ext>``, or
@@ -123,6 +127,7 @@ class UploadFiles:
 
     @property
     def debian_tarball(self) -> UploadFile | None:
+        """The packaging tarball, which only a ``3.0`` upload has: a ``1.0`` one ships a ``.diff.gz``."""
         return next((entry for entry in self.files if entry.is_debian_tarball), None)
 
     @property
@@ -149,20 +154,36 @@ def ordered_versions(versions: list[str]) -> list[str]:
     return [version for _key, version in sorted(usable, key=lambda pair: pair[0])]
 
 
-def read_dsc_checksums(path: str) -> dict[str, str]:
-    """Map file name to SHA-256 for every file a ``.dsc`` lists.
+def read_dsc_checksums(path: str) -> dict[str, str] | None:
+    """Map file name to checksum for every file a ``.dsc`` lists, or None if it lists none.
 
     These are the maintainer's own checksums, which ``dpkg-source`` validates
-    when it unpacks. The parser renders the field as one mapping per file, and
-    that mapping is not a ``dict`` subclass, so the entries are tested against
-    the abstract type. An absent or malformed field yields an empty result; a
+    when it unpacks. Which field carries them depends on the source format: a
+    ``3.0`` upload has ``Checksums-Sha256``, while a ``1.0`` upload has only
+    the legacy ``Files``, whose checksum is an MD5. Every ``.dsc`` of every
+    format has ``Files``, so it is the fallback -- and an MD5 read from it
+    serves to tell one upload's tarball from another's, never as an integrity
+    guarantee, which is ``dpkg-source``'s job against whichever field the
+    format carries.
+
+    None says neither field was there to read: a truncated download, or a file
+    that is not a ``.dsc`` at all. That is deliberately not an empty mapping,
+    which would read as "this upload lists no files" and compare equal to the
+    same answer about a different upload.
+
+    The parser renders a field as one mapping per file, and that mapping is not
+    a ``dict`` subclass, so the entries are tested against the abstract type. A
     file that cannot be opened raises, because the caller fetched it moments ago
     and a local read error is not a thing to record as archive unavailability.
     """
     with open(path, 'r', encoding='utf-8', errors='replace') as handle:
-        entries = deb822.Dsc(handle).get('Checksums-Sha256') or []
-    return {entry['name']: entry['sha256'] for entry in entries
-            if isinstance(entry, Mapping) and 'name' in entry and 'sha256' in entry}
+        dsc = deb822.Dsc(handle)
+    for field, digest_key in _DSC_CHECKSUM_FIELDS:
+        checksums = {entry['name']: entry[digest_key] for entry in (dsc.get(field) or [])
+                     if isinstance(entry, Mapping) and 'name' in entry and digest_key in entry}
+        if checksums:
+            return checksums
+    return None
 
 
 class SnapshotSource:

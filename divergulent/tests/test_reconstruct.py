@@ -53,8 +53,21 @@ def _dsc(version):
     return os.path.join(FIXTURE_DIR, 'anacron_%s.dsc' % version)
 
 
+# A pair of consecutive `Format: 1.0` uploads, whose upstream tarball moved.
+# That format carries no SHA-256 field at all, so a reader of the newer field
+# alone sees nothing to tell these two uploads' tarballs apart.
+LEGACY_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'uploads', 'adolc')
+LEGACY_PAIR = ('1.8.7-11', '1.10.1-1')
+LEGACY_ORIGS = (('adolc_1.8.7.orig.tar.gz', 'cc842b4bae62160b5d307ba3155b2fda'),
+                ('adolc_1.10.1.orig.tar.gz', '69479b0f08b8c04edf6f887469b381a3'))
+
+
 def _fixtures_present():
     return os.path.exists(ORIG) and os.path.exists(_dsc(FIRST_PAIR[0]))
+
+
+def _legacy_dsc(version):
+    return os.path.join(LEGACY_DIR, 'adolc_%s.dsc' % version)
 
 
 class FakeRun:
@@ -373,4 +386,73 @@ class MovedOrigTestCase(ScratchTestCase):
                                           self._upload(os.path.join(scratch, 'after'), 'a' * 64),
                                           run=run, workspace=scratch)
         self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual(1, len(run.calls))
+
+
+class LegacyFormatTestCase(ScratchTestCase):
+    """A ``Format: 1.0`` pair, whose checksums live in the legacy field.
+
+    The fixtures are the real uploads this was found on: measured as a
+    144,154-line increment, when what had actually happened was an upstream
+    release.
+    """
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(_legacy_dsc(LEGACY_PAIR[0])):
+            self.skipTest('upload fixtures are not shipped in the sdist')
+
+    def test_the_legacy_field_names_the_upstream_tarball(self):
+        self.assertEqual((LEGACY_ORIGS[0],), reconstruct.orig_checksums(_legacy_dsc(LEGACY_PAIR[0])))
+        self.assertEqual((LEGACY_ORIGS[1],), reconstruct.orig_checksums(_legacy_dsc(LEGACY_PAIR[1])))
+
+    def test_a_moved_orig_is_seen_in_a_legacy_format_pair(self):
+        run = FakeRun()
+        result = reconstruct.upload_delta(_legacy_dsc(LEGACY_PAIR[0]), _legacy_dsc(LEGACY_PAIR[1]),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, OrigChanged)
+        self.assertEqual((LEGACY_ORIGS[0],), result.from_origs)
+        self.assertEqual((LEGACY_ORIGS[1],), result.to_origs)
+        self.assertEqual([], run.calls)
+
+
+class UnreadableChecksumsTestCase(ScratchTestCase):
+    """What is not known about an upload's tarballs must not read as agreement."""
+
+    def _dsc(self, name, body):
+        path = os.path.join(self.write_tree(os.path.join(self.scratch(), name), {}), 'fake.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(body)
+        return path
+
+    def test_a_dsc_with_no_checksum_field_is_a_failure_rather_than_no_origs(self):
+        result = reconstruct.orig_checksums(self._dsc('bare', 'Format: 1.0\nSource: fake\n'))
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('checksums', result.operation)
+
+    def test_a_pair_with_no_checksum_field_is_not_measured(self):
+        run = FakeRun()
+        result = reconstruct.upload_delta(self._dsc('before', 'Format: 1.0\nSource: fake\n'),
+                                          self._dsc('after', 'Format: 1.0\nSource: fake\n'),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual([], run.calls)
+
+    def test_reconstruct_will_not_unpack_what_it_cannot_bound(self):
+        run = FakeRun()
+        result = reconstruct.reconstruct(self._dsc('bare', 'Format: 1.0\nSource: fake\n'),
+                                         os.path.join(self.scratch(), 'tree'), run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('bound', result.operation)
+        self.assertEqual([], run.calls)
+
+    def test_a_native_source_lists_no_orig_and_a_pair_of_them_is_measured(self):
+        """A native upload has no upstream tarball to share, which is not the same as no answer."""
+        native = 'Format: 3.0 (native)\nSource: fake\nFiles:\n %s 12 fake_1.0.tar.xz\n' % ('d' * 32)
+        self.assertEqual((), reconstruct.orig_checksums(self._dsc('native', native)))
+        run = FakeRun(returncode=1, stderr=b'dpkg-source: error: stopped here\n')
+        result = reconstruct.upload_delta(self._dsc('before', native), self._dsc('after', native),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('unpack', result.operation)
         self.assertEqual(1, len(run.calls))

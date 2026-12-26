@@ -1,0 +1,17 @@
+{
+  "capture": {
+    "path": "files/adolc/1.8.7-11/adolc_1.8.7-11.dsc",
+    "path_note": "the increment crawl's own file store, outside the checkout; the crawl verified this file against the SHA-1 the archive publishes it by before storing it",
+    "store": "increment crawl work directory"
+  },
+  "origin": {
+    "archive": "snapshot.debian.org",
+    "source_file": "adolc_1.8.7-11.dsc",
+    "source_file_sha1": "f4b7b1c2e2e67aaf767ebe8a8b3057113a187e5a",
+    "url": "https://snapshot.debian.org/package/adolc/1.8.7-11/"
+  },
+  "sha256": "05e294c3c7a0d0274cfbfb9f5adba1df771a780f5f5c8a533af7d1ac10b19788",
+  "size_bytes": 637,
+  "source_package": "adolc",
+  "version": "1.8.7-11"
+}

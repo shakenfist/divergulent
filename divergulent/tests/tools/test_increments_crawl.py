@@ -79,10 +79,11 @@ class _Archive:
         self.json_by_key = {}
         self.bytes_by_url = {}
 
-    def add(self, package, version, *, orig_sha256=_ORIG_SHA256, orig_body=b'upstream tarball bytes'):
+    def add(self, package, version, *, orig_sha256=_ORIG_SHA256, orig_body=b'upstream tarball bytes',
+            dsc_body=None):
         upstream = version.split('-')[0]
         bodies = {
-            '%s_%s.dsc' % (package, version): _dsc_bytes(package, version, upstream, orig_sha256),
+            '%s_%s.dsc' % (package, version): dsc_body or _dsc_bytes(package, version, upstream, orig_sha256),
             '%s_%s.debian.tar.xz' % (package, version): b'packaging tarball for %s' % version.encode('ascii'),
             '%s_%s.orig.tar.gz' % (package, upstream): orig_body,
         }
@@ -125,6 +126,19 @@ def _dsc_bytes(package, version, upstream, orig_sha256):
         ' %s 1024 %s_%s.orig.tar.gz\n'
         ' %s 64 %s_%s.debian.tar.xz\n' % (
             package, version, orig_sha256, package, upstream, _DEBIAN_SHA256, package, version)
+    ).encode('utf-8')
+
+
+def _legacy_dsc_bytes(package, version, upstream, orig_md5):
+    """A ``Format: 1.0`` ``.dsc``, which carries MD5s in ``Files`` and no SHA-256 field."""
+    return (
+        'Format: 1.0\n'
+        'Source: %s\n'
+        'Version: %s\n'
+        'Files:\n'
+        ' %s 1024 %s_%s.orig.tar.gz\n'
+        ' %s 64 %s_%s.debian.tar.xz\n' % (
+            package, version, orig_md5, package, upstream, 'f' * 32, package, version)
     ).encode('utf-8')
 
 
@@ -304,6 +318,34 @@ class CrawlTestCase(testtools.TestCase):
         # Only the two .dsc files: saying a pair is incomparable costs neither
         # tarball a download.
         self.assertEqual(2, len(http.bytes_calls))
+
+    def test_a_moved_orig_is_recorded_for_a_legacy_format_pair(self):
+        """The older format has no SHA-256 field, and its uploads are not alike for want of one."""
+        archive = _Archive()
+        archive.add('alpha', '1.0-1', dsc_body=_legacy_dsc_bytes('alpha', '1.0-1', '1.0', 'a' * 32))
+        archive.add('alpha', '2.0-1', dsc_body=_legacy_dsc_bytes('alpha', '2.0-1', '2.0', 'c' * 32))
+
+        http, stats = self._run(archive)
+
+        row = _rows(self.work_dir)[0]
+        self.assertEqual('orig-changed', row['state'])
+        self.assertEqual([['alpha_1.0.orig.tar.gz', 'a' * 32]], row['from_origs'])
+        self.assertEqual([['alpha_2.0.orig.tar.gz', 'c' * 32]], row['to_origs'])
+        self.assertEqual([], self.delta_calls)
+
+    def test_a_dsc_with_no_checksums_is_an_error_row_rather_than_a_measurement(self):
+        no_checksums = b'Format: 1.0\nSource: alpha\nVersion: 1.0-1\n'
+        archive = _Archive()
+        archive.add('alpha', '1.0-1', dsc_body=no_checksums)
+        archive.add('alpha', '1.0-2', dsc_body=no_checksums)
+
+        http, stats = self._run(archive)
+
+        row = _rows(self.work_dir)[0]
+        self.assertEqual('error', row['state'])
+        self.assertIn('lists no file checksums', row['error'])
+        self.assertIsNone(row['changed'])
+        self.assertEqual([], self.delta_calls)
 
     def test_a_shared_orig_is_fetched_once_and_placed_beside_both_uploads(self):
         archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2')

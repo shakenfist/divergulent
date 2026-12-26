@@ -388,11 +388,26 @@ class DscTestCase(FixtureBackedTestCase):
         checksums = snapshot.read_dsc_checksums(os.path.join(FIXTURE_DIR, 'anacron_2.3-46.dsc'))
         self.assertEqual(hashlib.sha256(_fixture_bytes(ORIG)).hexdigest(), checksums[ORIG])
 
-    def test_a_dsc_without_checksums_reads_as_empty(self):
+    def test_a_dsc_without_any_checksum_field_reads_as_unknown(self):
+        """Not as an empty upload: two of those would compare equal to each other."""
         path = os.path.join(self.scratch(), 'bare.dsc')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write('Format: 3.0 (quilt)\nSource: anacron\n')
-        self.assertEqual({}, snapshot.read_dsc_checksums(path))
+        self.assertIsNone(snapshot.read_dsc_checksums(path))
+
+    def test_the_legacy_files_field_is_read_when_there_is_no_sha256_field(self):
+        path = os.path.join(self.scratch(), 'legacy.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('Format: 1.0\nSource: anacron\nFiles:\n %s 12 anacron_2.3.orig.tar.gz\n' % ('d' * 32))
+        self.assertEqual({'anacron_2.3.orig.tar.gz': 'd' * 32}, snapshot.read_dsc_checksums(path))
+
+    def test_the_sha256_field_is_preferred_over_the_legacy_one(self):
+        path = os.path.join(self.scratch(), 'both.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('Format: 3.0 (quilt)\nSource: anacron\n'
+                         'Files:\n %s 12 anacron_2.3.orig.tar.gz\n'
+                         'Checksums-Sha256:\n %s 12 anacron_2.3.orig.tar.gz\n' % ('d' * 32, 'e' * 64))
+        self.assertEqual({'anacron_2.3.orig.tar.gz': 'e' * 64}, snapshot.read_dsc_checksums(path))
 
 
 class OrigNameTestCase(testtools.TestCase):

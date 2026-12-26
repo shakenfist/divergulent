@@ -131,29 +131,45 @@ class OrigChanged:
     to_origs: tuple[tuple[str, str], ...]
 
 
-def orig_checksums(dsc_path: str) -> tuple[tuple[str, str], ...]:
-    """The upstream tarballs a ``.dsc`` names, each with the maintainer's SHA-256.
+def orig_checksums(dsc_path: str) -> tuple[tuple[str, str], ...] | ReconstructionFailure:
+    """The upstream tarballs a ``.dsc`` names, each with the maintainer's checksum.
 
     Sorted, so two uploads whose tarballs are the same compare equal however
     the field was ordered. A multi-tarball source has several, and all of them
-    have to match for the pair to be comparable.
+    have to match for the pair to be comparable. The checksum is a SHA-256
+    where the format carries one and an MD5 from the legacy field where it does
+    not; either tells one upload's tarball from another's, which is all this is
+    compared for.
+
+    An empty result and a failure are different answers, and the difference is
+    what keeps a pair from being measured that should not be. A native source
+    lists no upstream tarball at all, and two such uploads are comparable, so
+    that is the empty result. A ``.dsc`` whose checksums could not be read is
+    the failure: nothing is known about its tarballs, and "nothing known"
+    must not compare equal to itself.
     """
-    return tuple(sorted((name, digest) for name, digest in read_dsc_checksums(dsc_path).items()
-                        if is_orig_name(name)))
+    listed = read_dsc_checksums(dsc_path)
+    if listed is None:
+        return ReconstructionFailure('checksums', dsc_path, 'the .dsc lists no file checksums')
+    return tuple(sorted((name, digest) for name, digest in listed.items() if is_orig_name(name)))
 
 
-def source_archive_paths(dsc_path: str) -> list[str]:
+def source_archive_paths(dsc_path: str) -> list[str] | None:
     """The upload's other source files, as the ``.dsc`` names them, beside it on disk.
 
     A ``.dsc`` is third-party text, so a name carrying a path separator is
     dropped rather than resolved: the field describes files in one directory,
     and anything else is reaching outside it. A name that is not on disk is
     left to ``dpkg-source``, which reports a missing component better than a
-    size check can.
+    size check can. None says the ``.dsc`` listed no files to read, which is
+    not the same as listing none that are here.
     """
+    listed = read_dsc_checksums(dsc_path)
+    if listed is None:
+        return None
     directory = os.path.dirname(dsc_path) or '.'
     dsc_name = os.path.basename(dsc_path)
-    names = sorted(name for name in read_dsc_checksums(dsc_path)
+    names = sorted(name for name in listed
                    if name != dsc_name and name == os.path.basename(name) and name not in ('.', '..'))
     return [os.path.join(directory, name) for name in names
             if os.path.isfile(os.path.join(directory, name))]
@@ -212,8 +228,12 @@ def reconstruct(dsc_path: str, tree_path: str, *,
         return ReconstructionFailure('unpack', dsc_path, '%s already exists' % tree_path)
 
     if max_unpack_bytes is not None:
+        archives = source_archive_paths(dsc_path)
+        if archives is None:
+            return ReconstructionFailure('bound', dsc_path,
+                                         'the .dsc lists no file checksums, so what it unpacks to is unknown')
         try:
-            declared = declared_unpacked_bytes(source_archive_paths(dsc_path), limit=max_unpack_bytes)
+            declared = declared_unpacked_bytes(archives, limit=max_unpack_bytes)
         except _ARCHIVE_ERRORS as error:
             return ReconstructionFailure('bound', dsc_path, 'could not read archive sizes: %s' % error)
         if declared > max_unpack_bytes:
@@ -273,13 +293,18 @@ def upload_delta(from_dsc: str, to_dsc: str, *,
 
     The upstream tarballs are compared first, from the two ``.dsc`` files
     alone: a pair that does not share them is reported as such without either
-    upload being unpacked at all.
+    upload being unpacked at all, and a ``.dsc`` whose tarballs cannot be
+    identified stops the pair rather than being read as sharing them.
 
     Both trees are unpacked under ``workspace`` and removed before this
     returns, whatever it returns.
     """
     from_origs = orig_checksums(from_dsc)
+    if isinstance(from_origs, ReconstructionFailure):
+        return from_origs
     to_origs = orig_checksums(to_dsc)
+    if isinstance(to_origs, ReconstructionFailure):
+        return to_origs
     if from_origs != to_origs:
         return OrigChanged(from_origs=from_origs, to_origs=to_origs)
 

@@ -314,10 +314,14 @@ def _pair(package: str, from_version: str, to_version: str, *, source, store: _S
             return _error_row(package, from_version, to_version, 'fetch-failed: %s' % outcome)
         dscs[version] = outcome
 
-    from_origs = reconstruct.orig_checksums(dscs[from_version])
-    to_origs = reconstruct.orig_checksums(dscs[to_version])
-    if from_origs != to_origs:
-        return _orig_changed_row(package, from_version, to_version, from_origs, to_origs)
+    origs = {}
+    for version in (from_version, to_version):
+        checksums = reconstruct.orig_checksums(dscs[version])
+        if isinstance(checksums, reconstruct.ReconstructionFailure):
+            return _error_row(package, from_version, to_version, 'reconstruct-failed: %s' % checksums)
+        origs[version] = checksums
+    if origs[from_version] != origs[to_version]:
+        return _orig_changed_row(package, from_version, to_version, origs[from_version], origs[to_version])
 
     for version in (from_version, to_version):
         for upload_file in indexes[version].files:
