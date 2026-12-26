@@ -158,6 +158,17 @@ class VerifyTestCase(testtools.TestCase):
                    call=self._fake_call(json.dumps({'agrees': 'yes', 'confidence': 'high'})))
         self.assertFalse(v.agrees)
 
+    def test_brace_inside_reasoning_does_not_refute_a_confirmation(self):
+        # The verifier's reasoning quotes the diff, so a brace inside the string
+        # is routine. Truncating the parse there turns 'agrees' into a refusal
+        # and sends a confirmed draft to a human instead of banking it.
+        v = verify(_patch_with_description(), 'packaging',
+                   call=self._fake_call(_verify_json(
+                       agrees=True, confidence='high',
+                       reasoning='The rule quotes ${prefix}, a packaging adaptation.')))
+        self.assertTrue(v.agrees)
+        self.assertEqual('high', v.confidence)
+
     def test_carries_raw_response_model_and_prompt_version(self):
         raw = _verify_json()
         v = verify(_patch_with_description(), 'bugfix',
