@@ -93,6 +93,16 @@ class ScoreRiskTestCase(testtools.TestCase):
         score = risk.score_risk(_patch(), call=_fake_call(_risk_json()))
         self.assertEqual(risk.DEFAULT_RISK_MODEL, score.model)
 
+    def test_brace_inside_reason_does_not_force_the_parse_failure_level(self):
+        # The gate shares triage's JSON extractor. A brace inside the reason
+        # string used to truncate the parse, degrading a scored patch to the
+        # recall-safe 'elevated' -- a false positive, not a missed risk, but it
+        # buries the real level.
+        score = risk.score_risk(_patch(), call=_fake_call(
+            _risk_json('none', 'Only rewrites ${DESTDIR} in the install rule.')))
+        self.assertEqual('none', score.level)
+        self.assertEqual('Only rewrites ${DESTDIR} in the install rule.', score.reason)
+
     def test_out_of_scale_level_degrades_to_elevated(self):
         # A model returning 'critical' (out of the 4-level scale) must not be
         # silently dropped -- it routes for review.
