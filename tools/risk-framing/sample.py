@@ -264,6 +264,8 @@ def main(argv=None) -> int:
             handle.write('\n')
         os.replace(temporary, args.output)
     except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
         print('error: %s' % exc, file=sys.stderr)
         return 2
     print('\nwrote the sampling frame to %s' % args.output)

@@ -38,6 +38,18 @@ def _load_adjudicate():
 
 adjudicate = _load_adjudicate()
 
+_SAMPLE_PATH = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'tools', 'risk-framing', 'sample.py')
+
+
+def _load_sample():
+    spec = importlib.util.spec_from_file_location('risk_framing_sample_for_adjudicate', _SAMPLE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sample = _load_sample()
+
 _WHEN = '2026-01-01T00:00:00+00:00'
 
 # What one item's four questions are answered with: both axes, a confidence and a reason.
@@ -223,6 +235,14 @@ class AdjudicateTestCase(testtools.TestCase):
 
         self.assertIn('has changed since the frame was drawn', session.stderr.getvalue())
         self.assertFalse(os.path.exists(self.output))
+
+    def test_a_pin_written_by_sample_py_is_accepted(self):
+        # The two tools build the pin independently; this fails if their shapes drift apart.
+        self._observe(_ALPHA, 'note', 'x', 'test')
+        self.conn.commit()
+        _, _, pin = sample.read_ledger(os.path.join(self.corpus_dir, 'ledger.sqlite'))
+        adjudicate.check_ledger_pin(os.path.join(self.corpus_dir, 'ledger.sqlite'), {'pin': pin})
+        self.assertEqual(set(pin), set(adjudicate.live_ledger_pin(os.path.join(self.corpus_dir, 'ledger.sqlite'))))
 
     def test_a_corpus_dir_without_bodies_is_refused(self):
         self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})

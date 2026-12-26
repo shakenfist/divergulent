@@ -407,6 +407,16 @@ class SampleCliTestCase(SampleTestCase):
         self.assertEqual(2, status)
         self.assertIn('error:', stderr)
 
+    def test_a_failed_replace_leaves_no_partial_file(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'out')
+        os.mkdir(output)
+
+        status, _ = self._main(corpus_dir, '--output', output, '--per-stratum', '1')
+
+        self.assertEqual(2, status)
+        self.assertFalse(os.path.exists(output + '.partial'))
+
     def test_an_unknown_provenance_detail_is_refused_by_the_real_guard(self):
         corpus_dir = self._build_corpus()
         conn = self._open_ledger(corpus_dir)

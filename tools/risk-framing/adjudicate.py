@@ -236,10 +236,15 @@ def load_labels(path: str, frame: dict) -> dict:
 def save_labels(path: str, state: dict) -> None:
     """Write ``state`` over ``path`` atomically, so an interrupted write cannot truncate the set."""
     temporary = '%s.partial' % path
-    with open(temporary, 'w', encoding='utf-8') as handle:
-        json.dump(state, handle, sort_keys=True, indent=2)
-        handle.write('\n')
-    os.replace(temporary, path)
+    try:
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            json.dump(state, handle, sort_keys=True, indent=2)
+            handle.write('\n')
+        os.replace(temporary, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
 
 
 def entry_for(state: dict, member: dict) -> dict:
@@ -420,7 +425,11 @@ def main(argv=None) -> int:
         tally = adjudicate(args.corpus_dir, frame, state, args.output,
                            adjudicator=args.adjudicator.strip(), readjudicate=args.readjudicate)
     except (Quit, KeyboardInterrupt):
-        save_labels(args.output, state)
+        try:
+            save_labels(args.output, state)
+        except OSError as exc:
+            print('error: %s' % exc, file=sys.stderr)
+            return 2
         print('\nstopped; %s holds every answer given' % args.output)
         return 0
     except (OSError, sqlite3.Error) as exc:
