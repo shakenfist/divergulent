@@ -57,6 +57,10 @@ DIFF_TIMEOUT_SECONDS = 120
 # its own contents' sizes, so this is answered before anything is written.
 MAX_UNPACK_BYTES = 256 * 1024 * 1024
 
+# Headers are walked before anything is unpacked, and members declaring no size
+# never raise the byte total, so the walk needs its own bound.
+MAX_ARCHIVE_MEMBERS = 500_000
+
 # The packaging directory is the distro's own rather than upstream source, and
 # the quilt state directory is the unpacker's working copy of files the series
 # touches. Both are read at the top of the tree only: a `debian` directory
@@ -252,7 +256,9 @@ def declared_unpacked_bytes(paths: Iterable[str], *, limit: int | None = None) -
                 return total
             continue
         with archive:
-            for member in archive:
+            for count, member in enumerate(archive, 1):
+                if count > MAX_ARCHIVE_MEMBERS:
+                    raise tarfile.TarError('more than %d members' % MAX_ARCHIVE_MEMBERS)
                 total += member.size
                 if limit is not None and total > limit:
                     return total
@@ -295,7 +301,7 @@ def reconstruct(dsc_path: str, tree_path: str, *,
 
     os.makedirs(os.path.dirname(tree_path) or '.', exist_ok=True)
     try:
-        result = run([DPKG_SOURCE, '--no-copy', '-x', dsc_path, tree_path],
+        result = run([DPKG_SOURCE, '--no-copy', '-x', '--', dsc_path, tree_path],
                      timeout=DPKG_SOURCE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         remove_tree(tree_path)
@@ -322,8 +328,8 @@ def tree_delta(from_tree: str, to_tree: str, *,
     added = removed = binary = 0
     names = set(_source_files(from_tree)) | set(_source_files(to_tree))
     for name in sorted(names):
-        before = os.path.join(from_tree, name)
-        after = os.path.join(to_tree, name)
+        before = _regular_or_empty(os.path.join(from_tree, name))
+        after = _regular_or_empty(os.path.join(to_tree, name))
         if _same_bytes(before, after):
             continue
         if _has_nul(before) or _has_nul(after):
@@ -440,6 +446,16 @@ def _changed_lines(before: str, after: str, *,
 def _path_or_empty(path: str) -> str:
     """``path``, or an empty file in place of one this upload does not have."""
     return path if os.path.exists(path) else _EMPTY_FILE
+
+
+def _regular_or_empty(path: str) -> str:
+    """``path`` if it is a regular file, else an empty file.
+
+    A name can be a file in one upload and a link or directory in the other;
+    the side that is not a regular file counts as absent, so nothing is read
+    through a link.
+    """
+    return path if os.path.isfile(path) and not os.path.islink(path) else _EMPTY_FILE
 
 
 def _source_files(tree: str) -> Iterator[str]:

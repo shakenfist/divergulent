@@ -312,6 +312,22 @@ class CrawlTestCase(testtools.TestCase):
         self.assertEqual(1, stats.errors)
         self.assertEqual(1, stats.deltas)
 
+    def test_a_local_failure_is_retried_on_the_next_run(self):
+        archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2')
+        calls = []
+
+        def delta(from_dsc, to_dsc, *, workspace, max_unpack_bytes):
+            calls.append(to_dsc)
+            if len(calls) == 1:
+                raise OSError('no space left on device')
+            return reconstruct.TreeDelta(added=3, removed=1)
+
+        self._run(archive, delta=delta)
+        self._run(archive, delta=delta)
+
+        self.assertEqual(2, len(calls))
+        self.assertEqual('delta', _rows(self.work_dir)[-1]['state'])
+
     def test_a_failed_fetch_becomes_a_row_with_an_error(self):
         archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2')
         missing = archive.bodies[('alpha', '1.0-2')]['alpha_1.0-2.dsc']

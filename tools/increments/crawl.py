@@ -85,10 +85,11 @@ REQUESTS_PER_UPLOAD = 3
 
 DEFAULT_MAX_BYTES_TOTAL = 2 * 1024 * 1024 * 1024
 
-# A fetch that returned nothing is the one failure worth retrying: the client
-# reports a 404, a 429, a 503 and a timeout identically, so recording one as
-# terminal would bake a throttle into the results.
-TRANSIENT_ERROR_PREFIXES = ('fetch-failed',)
+# Failures worth retrying. A fetch that returned nothing: the client reports a
+# 404, a 429, a 503 and a timeout identically, so recording one as terminal
+# would bake a throttle into the results. A local failure: a full disk says
+# nothing about the pair.
+TRANSIENT_ERROR_PREFIXES = ('fetch-failed', 'local-failed')
 
 DELTA_STATE = 'delta'
 ORIG_CHANGED_STATE = 'orig-changed'
@@ -307,8 +308,9 @@ def _pair(package: str, from_version: str, to_version: str, *, source, store: _S
         if index.dsc is None:
             return _error_row(package, from_version, to_version, 'no-dsc: %s %s lists no .dsc' % (package, version))
         if index.total_bytes > max_unpack_bytes:
-            return _error_row(package, from_version, to_version, 'refused: %s %s declares %d bytes, past the %d '
-                              'byte limit' % (package, version, index.total_bytes, max_unpack_bytes))
+            return _error_row(package, from_version, to_version,
+                              'refused: %s %s declares %d bytes of downloads, past the %d byte extraction limit'
+                              % (package, version, index.total_bytes, max_unpack_bytes))
         # A file past what one response may carry can never be fetched, so the
         # upload is refused here rather than left to fail as a download that a
         # restart would try again for ever.

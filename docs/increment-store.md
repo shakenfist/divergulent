@@ -107,9 +107,11 @@ store an account of everything attempted, and keeps a failure from being read
 as an upload that changed nothing.
 
 The HTTP client reports a missing file, throttling, a server error and a
-timeout identically. A restarted crawl therefore retries every row whose error
-begins `fetch-failed`, and believes all other rows. So `fetch-failed` does not
-show that retrying will help. In particular, the client refuses any response
+timeout identically. A row's error begins `fetch-failed`, `refused`,
+`reconstruct-failed`, `local-failed` or `no-dsc`. A restarted crawl retries
+`fetch-failed` rows and `local-failed` rows (a fault on the crawling host, such
+as a full disk, not in the archive), and believes all the others. So
+`fetch-failed` does not show that retrying will help. In particular, the client refuses any response
 over 64 MiB, so a pair needing a larger file fails this way on every run,
 whatever the crawl's own size limits allow.
 

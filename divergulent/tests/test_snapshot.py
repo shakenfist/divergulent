@@ -288,6 +288,11 @@ class UploadFilesFailureTestCase(testtools.TestCase):
     def test_a_malformed_result_entry_is_a_failure(self):
         self.result_for({'result': ['a' * 40], 'fileinfo': {}})
 
+    def test_a_hash_that_is_not_a_sha1_is_a_failure(self):
+        bad = '../../../x'
+        self.result_for({'result': [{'hash': bad}],
+                         'fileinfo': {bad: [{'name': 'x.dsc', 'size': 10}]}})
+
 
 class FetchFileTestCase(FixtureBackedTestCase):
 

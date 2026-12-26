@@ -15,6 +15,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+from unittest import mock
 
 import testtools
 
@@ -155,6 +156,14 @@ class DeclaredSizeTestCase(FixtureBackedTestCase):
         total = reconstruct.declared_unpacked_bytes([ORIG], limit=1)
         self.assertGreater(total, 1)
         self.assertLess(total, reconstruct.declared_unpacked_bytes([ORIG]))
+
+    def test_an_archive_of_endless_empty_members_is_bounded(self):
+        path = os.path.join(self.scratch(), 'many.tar')
+        with tarfile.open(path, 'w') as archive:
+            for number in range(5):
+                archive.addfile(tarfile.TarInfo('f%d' % number))
+        with mock.patch.object(reconstruct, 'MAX_ARCHIVE_MEMBERS', 3):
+            self.assertRaises(tarfile.TarError, reconstruct.declared_unpacked_bytes, [path])
 
     def test_declared_unpacked_bytes_counts_a_non_archive_at_its_own_size(self):
         dsc = _dsc(FIRST_PAIR[0])
@@ -301,6 +310,19 @@ class TreeDeltaTestCase(ScratchTestCase):
         os.symlink('/etc/hosts', os.path.join(after, 'link'))
         result = reconstruct.tree_delta(before, after)
         self.assertEqual(0, result.changed)
+
+    def test_a_link_on_one_side_only_is_not_followed(self):
+        secret = os.path.join(self.scratch(), 'secret')
+        with open(secret, 'wb') as handle:
+            handle.write(b'one\ntwo\nthree\n')
+        before, after = self.tree_pair({'main.c': b'one\n', 'foo': b'x\n'}, {'main.c': b'one\n'})
+        os.symlink(secret, os.path.join(after, 'foo'))
+        result = reconstruct.tree_delta(before, after)
+        self.assertEqual((0, 1), (result.added, result.removed))
+
+    def test_a_file_replaced_by_a_directory_counts_as_removed_and_added(self):
+        result = self.delta({'doc': b'one\ntwo\n'}, {'doc/index.txt': b'three\n'})
+        self.assertEqual((1, 2), (result.added, result.removed))
 
     def test_a_failed_comparison_is_reported(self):
         before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'two\n'})

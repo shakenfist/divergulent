@@ -32,6 +32,8 @@ from debian import deb822  # type: ignore[import-untyped]
 from divergulent import debversion
 from divergulent.http import HttpClient
 
+_SHA1_RE = re.compile(r'[0-9a-fA-F]{40}')
+
 
 SNAPSHOT_BASE = 'https://snapshot.debian.org'
 VERSIONS_NAMESPACE = 'snapshot-versions'
@@ -249,7 +251,7 @@ class SnapshotSource:
         files = []
         for entry in result:
             sha1 = entry.get('hash') if isinstance(entry, dict) else None
-            if not isinstance(sha1, str):
+            if not isinstance(sha1, str) or not _SHA1_RE.fullmatch(sha1):
                 return SnapshotFailure('srcfiles', target, 'malformed file entry')
             locations = fileinfo.get(sha1)
             location = locations[0] if isinstance(locations, list) and locations else None
