@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The shared action waits for apt's locks; the step timeout bounds that wait
-      # so a hang behind unattended-upgrades fails here rather than stalling the job.
+      # so a hang behind unattended-upgrades fails this step rather than waiting forever.
       - name: Install build prerequisites
         timeout-minutes: 15
         uses: shakenfist/actions/apt-install@main

@@ -47,7 +47,7 @@ jobs:
         run: tools/check-dns-cache.sh
 
       # The shared action waits for apt's locks; the step timeout bounds that wait
-      # so a hang behind unattended-upgrades fails here rather than stalling the job.
+      # so a hang behind unattended-upgrades fails this step rather than waiting forever.
       - name: Install build prerequisites
         id: apt
         timeout-minutes: 15
