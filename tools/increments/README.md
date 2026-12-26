@@ -32,7 +32,7 @@ PYTHONPATH=. python3 tools/increments/crawl.py \
 | `--budget-hours` | 12 | hours to spread the requests over |
 | `--limit` | all | crawl only the first N packages in name order |
 | `--max-bytes-total` | 2 GiB | refuse to fetch past this many bytes in one run |
-| `--max-extract-bytes` | 256 MiB | refuse an upload declaring more content than this; one file may not exceed the 64 MiB a single HTTP response carries, and an upload declaring one is refused outright rather than left as a download to retry |
+| `--max-extract-bytes` | 256 MiB | refuse an upload declaring more content than this, counted as the sum of its files' declared download sizes (the same number also caps what is fetched); one file may not exceed the 64 MiB a single HTTP response carries, and an upload declaring one is refused outright rather than left as a download to retry |
 | `--cache-dir` | the project default | where the index responses are cached |
 | `--quiet` | off | suppress progress output |
 

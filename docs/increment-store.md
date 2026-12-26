@@ -32,7 +32,14 @@ between uploads it may not descend from, so read its pairs with that in mind.
 The archives are untrusted, and may hold working malicious code. Nothing
 unpacked is built or run, symbolic links are not followed when comparing, and
 an upload declaring more content than the extraction limit is refused before it
-is unpacked. Each downloaded file must match the hash the archive names it by.
+is unpacked. That limit is checked against the sum of the upload's declared
+download sizes, so it also caps what is fetched for one upload.
+
+Each downloaded file must match the SHA-1 that snapshot.debian.org lists it by,
+which is the only index hash the archive publishes. The trust assumption is
+snapshot.debian.org over TLS: the `.dsc` maintainer signature is not verified,
+and the `.dsc`'s own SHA-256 fields, checked by `dpkg-source`, are what protect
+the tarballs.
 
 ## What a row means
 
