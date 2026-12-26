@@ -570,9 +570,19 @@ fires at all is a synthetic positive per family — which is why
 `test_injection.py` carries one for each, and why a family added without
 one is untested however plausible its pattern looks. A synthetic
 positive proves the pattern matches, not that it matches *as a diff
-line*: `chat-template-marker`'s turn-marker pattern cannot fire on an
-added line at all (issue #98), a pre-existing recall gap whose fix is a
-recall increase and so wants its own false-positive check. The argument for
+line* — and that distinction cost real recall. `chat-template-marker`'s
+turn-marker pattern was anchored behind horizontal whitespace only, so
+on an **added** line, which begins with `+`, it could not fire at all:
+the one payload shape that family exists for, a bare `Human:` /
+`Assistant:` turn structure carrying no instruction phrasing, was
+precisely the shape it missed. The anchor now accepts an optional
+leading diff marker (rule version 3). Because that is a recall
+*increase*, it was measured before it landed rather than argued: over
+**60,543 patch bodies read from a local Debian mirror** — the whole
+`debian/patches` surface of the archive, against the 60,642 distinct
+fingerprints of the reviews corpus — the family fires **zero times under
+either anchor**, so the wider anchor costs nothing in false positives on
+real patches. The argument for
 running a scan whose real-world base rate is zero is the asymmetry: a
 false positive costs one human review, which is the system's designed
 behaviour, while a false negative leaves things exactly as they are
