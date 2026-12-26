@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -120,7 +121,11 @@ class HttpClient:
                 if len(data) > self._max_bytes:
                     return None
                 return data
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+            # HTTPException covers a truncated body (IncompleteRead), which is not an
+            # OSError and so used to reach the caller as an exception while every other
+            # failure became None. A caller crawling thousands of files cannot have one
+            # kind of failure arrive by a different route than the rest.
             return None
 
     def _throttle(self, url: str) -> None:
