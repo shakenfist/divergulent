@@ -160,3 +160,32 @@ class WiringTestCase(testtools.TestCase):
         except ValueError:
             return
         self.fail('_read_maybe_gzip returned %d characters instead of refusing' % len(result))
+
+
+class RedirectSchemeTestCase(testtools.TestCase):
+    def test_redirect_to_ftp_is_refused_before_following(self):
+        import http.server
+        import threading
+
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', 'ftp://127.0.0.1:1/x')
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Redirect)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, 'out')
+            err = self.assertRaises(
+                ValueError, fetch.download, 'http://127.0.0.1:%d/' % server.server_port, dest,
+                max_bytes=1024, timeout=5)
+            self.assertIn('redirected to scheme', str(err))
+            self.assertFalse(os.path.exists(dest))

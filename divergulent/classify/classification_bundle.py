@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from divergulent import bundle as bundle_mod
 from divergulent.classify import cross_reference
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import reach as reach_mod
@@ -165,7 +166,7 @@ def write(bundle: ClassificationBundle, path: str | Path) -> None:
 
 def loads(data: bytes) -> ClassificationBundle:
     """Parse a classification bundle from raw gzipped-JSON bytes."""
-    payload = gzip.decompress(data)
+    payload = bundle_mod.decompress(data)
     return ClassificationBundle.from_dict(json.loads(payload.decode('utf-8')))
 
 

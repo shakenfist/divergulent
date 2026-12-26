@@ -165,3 +165,11 @@ class MainTestCase(BundleFixture, testtools.TestCase):
         self.assertEqual(0, rc)
         self.assertIn('built classification bundle', buf.getvalue())
         self.assertEqual(3, len(cb.load(out).verdicts))
+
+
+class LoadsBoundTestCase(testtools.TestCase):
+    def test_oversized_expansion_is_refused(self):
+        import gzip
+        from divergulent import bundle as bundle_mod
+        data = gzip.compress(b'0' * (bundle_mod.MAX_BUNDLE_BYTES + 1))
+        self.assertRaises(ValueError, cb.loads, data)

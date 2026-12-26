@@ -64,6 +64,12 @@ class BundleRoundTripTestCase(testtools.TestCase):
             data = handle.read()
         self.assertEqual(original, bundle.loads(data))
 
+    def test_loads_refuses_oversized_expansion(self):
+        import gzip
+        data = gzip.compress(b'0' * 4096)
+        self.assertRaises(ValueError, bundle.decompress, data, max_bytes=1024)
+        self.assertEqual(4096, len(bundle.decompress(data, max_bytes=4096)))
+
     def test_loads_rejects_non_gzip(self):
         self.assertRaises(Exception, bundle.loads, b'not gzip at all')
 

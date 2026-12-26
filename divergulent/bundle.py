@@ -19,11 +19,15 @@ round-tripping a bundle stays offline and deterministic in tests.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+
+# Ceiling on a bundle's DECOMPRESSED size; real bundles are a few tens of MB.
+MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 
 # Envelope schema: the top-level shape (keys below). Bump when that changes.
 SCHEMA_VERSION = 1
@@ -86,9 +90,22 @@ def write(bundle: Bundle, path: str | Path) -> None:
         handle.write(payload)
 
 
+def decompress(data: bytes, *, max_bytes: int = MAX_BUNDLE_BYTES) -> bytes:
+    '''Gunzip ``data``, refusing an expansion past ``max_bytes``.
+
+    A base install has no signature to check first, so the decompressed size is
+    bounded here: a small gzip member expands to whatever its sender chose.
+    '''
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as handle:
+        payload = handle.read(max_bytes + 1)
+    if len(payload) > max_bytes:
+        raise ValueError('bundle expands past the %d byte ceiling' % max_bytes)
+    return payload
+
+
 def loads(data: bytes) -> Bundle:
     '''Parse a bundle from raw gzipped-JSON bytes (e.g. a fresh download).'''
-    payload = gzip.decompress(data)
+    payload = decompress(data)
     return Bundle.from_dict(json.loads(payload.decode('utf-8')))
 
 

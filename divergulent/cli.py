@@ -1151,7 +1151,7 @@ def _cache_pull_classification_command(args):
 def _verify_signature_only(data, signature, args, *, identities):
     '''Signature-only verification for a bundle with no live spot-check oracle.
 
-    Mirrors _verify_bundle's signature half: --insecure skips; a missing or
+    Mirrors _verify_bundle_signature: --insecure skips; a missing or
     unverifiable signature is fatal only under --require-signature; a positive
     verification failure is always fatal.
     '''

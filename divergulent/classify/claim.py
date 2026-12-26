@@ -46,8 +46,7 @@ _CVE_RE = re.compile(r'CVE-\d{4}-\d{4,10}(?!\d)', re.IGNORECASE)
 
 # The most CVE ids read from one patch header. A real patch cites a handful; a
 # header citing more than this is not a patch we can usefully cross-reference,
-# and the excess is dropped rather than queried. A capped header's claim is
-# therefore deliberately partial.
+# and the excess is dropped silently rather than queried; nothing records it.
 MAX_CVES_PER_HEADER = 32
 
 # ---------------------------------------------------------------------------
@@ -213,7 +212,7 @@ def _extract_cves(header_text: str) -> list[str]:
 
     At most :data:`MAX_CVES_PER_HEADER`: every id extracted becomes a Security
     Tracker lookup and can land in a stored reason string, and the header is
-    author-controlled. A capped header is reported as partial, not complete.
+    author-controlled. The excess is dropped silently; nothing marks the claim as truncated.
     """
     seen: dict[str, None] = {}
     for m in _CVE_RE.finditer(header_text):

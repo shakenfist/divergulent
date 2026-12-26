@@ -42,6 +42,19 @@ ALLOWED_SCHEMES = frozenset({'http', 'https', 'file'})
 _CHUNK_BYTES = 256 * 1024
 
 
+class _SchemeRestrictedRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect whose target scheme is not in :data:`ALLOWED_SCHEMES`."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if scheme not in ALLOWED_SCHEMES:
+            raise ValueError('refusing %r: it redirected to scheme %r' % (req.full_url, scheme))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SchemeRestrictedRedirect)
+
+
 def download(url: str, dest_path: str, *, max_bytes: int, timeout: float,
              user_agent: str = DEFAULT_USER_AGENT) -> int:
     """Stream ``url`` into ``dest_path``; return the byte count.
@@ -53,8 +66,9 @@ def download(url: str, dest_path: str, *, max_bytes: int, timeout: float,
     ``Content-Length``, which the sender chooses.
 
     ``dest_path`` must be a scratch path the caller owns: any file there is
-    removed on failure. A redirect is followed only to an allowed scheme, since
-    urllib would otherwise follow one into ``ftp``.
+    removed on failure. A redirect to a scheme outside the allowed set is refused
+    by the opener before it is followed, since urllib would otherwise follow one
+    into ``ftp``.
     """
     scheme = urllib.parse.urlsplit(url).scheme.lower()
     if scheme not in ALLOWED_SCHEMES:
@@ -64,7 +78,7 @@ def download(url: str, dest_path: str, *, max_bytes: int, timeout: float,
     request = urllib.request.Request(url, headers={'User-Agent': user_agent})
     written = 0
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response, \
+        with _OPENER.open(request, timeout=timeout) as response, \
                 open(dest_path, 'wb') as out:
             final_scheme = urllib.parse.urlsplit(response.geturl()).scheme.lower()
             if final_scheme not in ALLOWED_SCHEMES:
