@@ -496,6 +496,10 @@ class Summary:
     samples_by_category: dict[str, list[Classification]]
     review_samples: list[Classification]
 
+    # Fingerprints whose body could not be read: never assessed, and excluded from
+    # every count and percentage above.
+    unreadable_fingerprints: int
+
     def settled_fraction(self) -> float:
         """Fraction of DISTINCT fingerprints settled (packaging + documentation)."""
         if not self.total_fingerprints:
@@ -547,6 +551,7 @@ def summarise(result: ClassifyResult, *, samples: int = DEFAULT_SAMPLES) -> Summ
         flag_detail_occurrences=dict(flag_detail_occ),
         samples_by_category=dict(samples_by_category),
         review_samples=review_samples,
+        unreadable_fingerprints=len(result.unreadable),
     )
 
 
@@ -588,6 +593,12 @@ def render_findings(summary: Summary) -> str:
             summary.total_fingerprints, summary.total_occurrences,
             100.0 * summary.settled_fraction()))
     lines.append('')
+    if summary.unreadable_fingerprints:
+        lines.append(
+            '**Unassessed (unreadable body): %d fingerprints.** They are not in any count or '
+            'percentage in this note; the figures describe a smaller corpus than the index.'
+            % summary.unreadable_fingerprints)
+        lines.append('')
 
     lines.append('## Content category (how much settles vs the residue)')
     lines.append('')
@@ -688,6 +699,9 @@ def _print_summary(summary: Summary) -> None:
           '%.1f%% settle deterministically' % (
               summary.total_fingerprints, summary.total_occurrences,
               100.0 * summary.settled_fraction()))
+    if summary.unreadable_fingerprints:
+        print('unassessed (unreadable body): %d fingerprints; the figures here exclude them'
+              % summary.unreadable_fingerprints)
     print('content category (fingerprints / occurrences):')
     for category in _REPORT_CATEGORIES:
         fp_count = summary.category_fingerprints.get(category, 0)
@@ -747,6 +761,7 @@ def main(argv: list[str] | None = None) -> int:
     _print_summary(summary)
     # Unassessed, not clean: name every fingerprint the pass could not read, so a
     # corpus with missing or unreadable bodies cannot be mistaken for a smaller one.
+    # Stdout, unlike `record`'s stderr line: this is part of the measurement report.
     if result.unreadable:
         print('UNREADABLE (not classified): %d fingerprint(s)' % len(result.unreadable))
         for record in result.unreadable[:_UNREADABLE_SHOWN]:

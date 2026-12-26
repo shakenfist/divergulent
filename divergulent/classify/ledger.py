@@ -44,6 +44,7 @@ Curation-side only: no client command imports ``classify/``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import os
 import sqlite3
@@ -1138,7 +1139,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
             # starts from nothing and cannot resume; drop the partial file so a
             # failed one leaves nothing. (`record` resumes and keeps its prefix.)
             conn.close()
-            os.unlink(out_path)
+            with contextlib.suppress(OSError):
+                os.unlink(out_path)
             raise
         rows = verdict.rebuild_current_verdict(conn)
         print(verdict.render_report(verdict.summarise_ledger(conn)))

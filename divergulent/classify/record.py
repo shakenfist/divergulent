@@ -70,8 +70,8 @@ _INJECTION_RULE_ID = 'injection-scan'
 # (a missing or unreadable body), which is why it is an observation and can never
 # settle a category.  Versioned like the rules so a later change to what the
 # recorder files for a failure supersedes the old rows rather than stacking.
-_RECORD_ERROR_KIND = 'record-error'
-_RECORD_ERROR_RULE_ID = 'recorder'
+RECORD_ERROR_KIND = 'record-error'
+RECORD_ERROR_OBSERVED_BY = 'recorder'
 RECORD_ERROR_VERSION = 1
 
 # How many fingerprints one transaction covers.  A compromise between the fsync
@@ -189,18 +189,18 @@ def _record_error(conn, record, now, stats):
     detail = 'unreadable'
     evidence = '%s: %s' % (record.representative_sha, record.error)
     if ledger_mod.live_observation_exists(
-            conn, fingerprint=record.fingerprint, observed_by=_RECORD_ERROR_RULE_ID,
+            conn, fingerprint=record.fingerprint, observed_by=RECORD_ERROR_OBSERVED_BY,
             rule_version=RECORD_ERROR_VERSION, detail=detail, evidence=evidence):
         return
     # Retire any earlier error row for this fingerprint before appending: the
     # exception text is part of the row, so a blob that now fails differently
     # must supersede its predecessor instead of stacking a second live row.
     ledger_mod.supersede_observations_for_fingerprint(
-        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
-        observed_by=_RECORD_ERROR_RULE_ID, superseded_at=now, commit=False)
+        conn, fingerprint=record.fingerprint, kind=RECORD_ERROR_KIND,
+        observed_by=RECORD_ERROR_OBSERVED_BY, superseded_at=now, commit=False)
     ledger_mod.append_observation(
-        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
-        detail=detail, evidence=evidence, observed_by=_RECORD_ERROR_RULE_ID,
+        conn, fingerprint=record.fingerprint, kind=RECORD_ERROR_KIND,
+        detail=detail, evidence=evidence, observed_by=RECORD_ERROR_OBSERVED_BY,
         rule_version=RECORD_ERROR_VERSION, observed_at=now, commit=False)
 
 
@@ -213,12 +213,12 @@ def _heal_record_error(conn, record, observations, now, stats):
     snapshot the caller already took rather than issuing its own query, so the
     ~60k fingerprints that never failed cost nothing.
     """
-    if not any(obs['kind'] == _RECORD_ERROR_KIND and obs['observed_by'] == _RECORD_ERROR_RULE_ID
+    if not any(obs['kind'] == RECORD_ERROR_KIND and obs['observed_by'] == RECORD_ERROR_OBSERVED_BY
                and obs['superseded_at'] is None for obs in observations):
         return
     stats.record_errors_healed += ledger_mod.supersede_observations_for_fingerprint(
-        conn, fingerprint=record.fingerprint, kind=_RECORD_ERROR_KIND,
-        observed_by=_RECORD_ERROR_RULE_ID, superseded_at=now, commit=False)
+        conn, fingerprint=record.fingerprint, kind=RECORD_ERROR_KIND,
+        observed_by=RECORD_ERROR_OBSERVED_BY, superseded_at=now, commit=False)
 
 
 def _record_external_cve(conn, record, tracker_conn, tracker_date, now, stats,

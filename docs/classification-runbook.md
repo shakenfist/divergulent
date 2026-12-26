@@ -193,6 +193,21 @@ What to do:
    count returns to zero on its own once the corpus is whole. The run
    reports that as `retracted N stale record-error observation(s)`.
 
+4. Do not `export` or commit a ledger built over a corpus that reported
+   `RECORD ERRORS`: the export is append-only, so the error rows and their
+   later retractions would both land in the published diff. Repair the
+   corpus and re-run `record` first.
+
+`record` commits every 2000 fingerprints, so an interrupted run keeps the
+decisions already written but leaves the derived `current_verdict` cache and
+the category-enum version as they were before the run. Re-run `record`
+(idempotent; it resumes at the failure) before reading or exporting the
+ledger. `build` instead deletes its partial output.
+
+The `risk` and `triage` passes read bodies straight from the fingerprint
+index and do not skip a fingerprint carrying a `record-error`: do not run
+them until the corpus is repaired.
+
 A rising count across runs, rather than one that clears, means the corpus
 is losing bodies — look at the store, not at the recorder.
 

@@ -692,7 +692,14 @@ verdict. Either way the posture is that of an UNKNOWN
 everywhere else in the project: a patch nobody could read must never
 read as a clean one. The row is retracted when a later run reads the
 body successfully, so a repaired corpus clears its own errors instead
-of carrying a permanent false report. See the runbook for what to do
+of carrying a permanent false report.
+
+A fingerprint that has only ever been unreadable has no decision row, live
+or superseded, so it is in neither source of `verdict.queue` and is not
+offered for triage or review. The `record-error` row and the report's
+`unreadable` by-detail count are its only trace, and the run still exits 0.
+The findings note and `classify`'s printed summary state the unassessed count
+too, because their percentages exclude those fingerprints. See the runbook for what to do
 when a run prints `RECORD ERRORS`.
 
 The guard is deliberately narrow: it covers the body read only. A

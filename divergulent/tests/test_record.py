@@ -28,8 +28,8 @@ from divergulent.classify import injection as injection_mod
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import popcon as popcon_mod
 from divergulent.classify import reach as reach_mod
-from divergulent.classify import reviewability as reviewability_mod
 from divergulent.classify import record
+from divergulent.classify import reviewability as reviewability_mod
 from divergulent.classify import rules as rules_mod
 from divergulent.classify import triage as triage_mod
 from divergulent.classify.corpus import body_sha256
@@ -811,7 +811,7 @@ class RecordErrorTestCase(testtools.TestCase):
 
     def _error_rows(self, conn, text):
         return [row for row in ledger_mod.observations_for(conn, _fp(text))
-                if row['kind'] == 'record-error']
+                if row['kind'] == record.RECORD_ERROR_KIND]
 
     def _restore(self, corpus_dir, text):
         sha = body_sha256(text)
@@ -842,7 +842,7 @@ class RecordErrorTestCase(testtools.TestCase):
 
         rows = self._error_rows(conn, DOC_ONLY)
         self.assertEqual(1, len(rows))
-        self.assertEqual('recorder', rows[0]['observed_by'])
+        self.assertEqual(record.RECORD_ERROR_OBSERVED_BY, rows[0]['observed_by'])
         self.assertEqual(record.RECORD_ERROR_VERSION, rows[0]['rule_version'])
         self.assertEqual(WHEN, rows[0]['observed_at'])
         self.assertIsNone(rows[0]['superseded_at'])
