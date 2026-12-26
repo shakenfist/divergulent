@@ -793,13 +793,7 @@ class RepeatedFlagTestCase(testtools.TestCase):
 
 
 class RecordErrorTestCase(testtools.TestCase):
-    """One unreadable body must cost its own fingerprint, not the whole run.
-
-    Before this the recorder had no ``except`` at all and committed once after
-    ~60k fingerprints, so a single missing blob discarded every row the run had
-    written -- and, the input being deterministic, failed identically on every
-    retry until an operator intervened.
-    """
+    """One unreadable body costs its own fingerprint, not the whole run."""
 
     def _corpus(self, missing=None):
         tmp = tempfile.TemporaryDirectory()
@@ -852,9 +846,12 @@ class RecordErrorTestCase(testtools.TestCase):
         self.assertEqual(record.RECORD_ERROR_VERSION, rows[0]['rule_version'])
         self.assertEqual(WHEN, rows[0]['observed_at'])
         self.assertIsNone(rows[0]['superseded_at'])
-        # detail is the representative sha, so the missing blob can be named.
-        self.assertEqual(body_sha256(DOC_ONLY), rows[0]['detail'])
+        # detail is constant (one report line); the evidence names the blob and the
+        # failure, without the corpus path.
+        self.assertEqual('unreadable', rows[0]['detail'])
+        self.assertIn(body_sha256(DOC_ONLY), rows[0]['evidence'])
         self.assertIn('FileNotFoundError', rows[0]['evidence'])
+        self.assertNotIn(corpus_dir, rows[0]['evidence'])
 
     def test_a_second_run_over_the_same_gap_appends_nothing(self):
         corpus_dir, index_path = self._corpus(missing=DOC_ONLY)

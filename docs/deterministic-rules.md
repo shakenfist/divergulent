@@ -679,17 +679,24 @@ missing from the content-addressed store, or one that will not
 decode, yields an `UnreadableFingerprint` instead of a verdict. The
 recorder files that as one `record-error` observation
 (`observed_by='recorder'`, `RECORD_ERROR_VERSION`) whose `detail` is
-the representative sha and whose `evidence` is the exception.
+the constant `unreadable` (one line in the report, however many fail) and
+whose `evidence` is the representative sha and the exception, without the
+corpus path.
 
-The fingerprint gets **no category decision of any kind**, so it is
-unassessed rather than settled — the same posture as an UNKNOWN
+A fingerprint never recorded before gets **no category decision from
+that run**, so it is unassessed rather than settled. One recorded earlier,
+whose blob has since gone, keeps its earlier decision (the body was
+readable then) and gains a `record-error` observation beside it: look for
+the observation rather than inferring unassessed-ness from a missing
+verdict. Either way the posture is that of an UNKNOWN
 everywhere else in the project: a patch nobody could read must never
 read as a clean one. The row is retracted when a later run reads the
 body successfully, so a repaired corpus clears its own errors instead
 of carrying a permanent false report. See the runbook for what to do
 when a run prints `RECORD ERRORS`.
 
-The guard is deliberately narrow. A failure in the *recording* blocks
+The guard is deliberately narrow: it covers the body read only. A
+failure in the extractors or in the *recording* blocks
 — an unregistered winning rule, a flag family with no block, a broken
 database — is systemic rather than per-patch, so it still stops the
 run: absorbing those would file one identical error row per

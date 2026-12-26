@@ -1089,11 +1089,13 @@ def _print_record_errors(stats) -> None:
     among twenty: it says a patch the pipeline was asked to classify was never
     looked at.  It goes to stderr so a CI log surfaces it, and it is printed
     above the counter dump rather than appended to it, where a reader scanning
-    for appended/skipped totals would never see it.
+    for appended/skipped totals would never see it.  Stdout is flushed first so
+    that holds when both streams are redirected to one file.
     """
     if stats.record_errors:
+        sys.stdout.flush()
         print('RECORD ERRORS: %d fingerprint(s) could not be read or classified; they carry '
-              'a record-error observation and NO category decision' % stats.record_errors,
+              'a record-error observation and no category decision from this run' % stats.record_errors,
               file=sys.stderr)
     if stats.record_errors_healed:
         print('retracted %d stale record-error observation(s) for fingerprints that now read'
@@ -1124,11 +1126,20 @@ def _cmd_build(args: argparse.Namespace) -> int:
 
     conn = create_ledger(out_path)
     try:
-        stats = record.record_to_ledger(
-            conn, args.corpus_dir, index_path, now=_cli_now(), progress=progress,
-            popcon_path=_popcon_arg(args.corpus_dir),
-            security_tracker_path=_security_tracker_arg(args.corpus_dir),
-            bts_path=_bts_arg(args.corpus_dir))
+        try:
+            stats = record.record_to_ledger(
+                conn, args.corpus_dir, index_path, now=_cli_now(), progress=progress,
+                popcon_path=_popcon_arg(args.corpus_dir),
+                security_tracker_path=_security_tracker_arg(args.corpus_dir),
+                bts_path=_bts_arg(args.corpus_dir))
+        except BaseException:
+            # record_to_ledger checkpoints, so the failure leaves committed decisions
+            # that the next build's overwrite guard would demand a wipe for. A build
+            # starts from nothing and cannot resume; drop the partial file so a
+            # failed one leaves nothing. (`record` resumes and keeps its prefix.)
+            conn.close()
+            os.unlink(out_path)
+            raise
         rows = verdict.rebuild_current_verdict(conn)
         print(verdict.render_report(verdict.summarise_ledger(conn)))
         print('built ledger: %s' % out_path)

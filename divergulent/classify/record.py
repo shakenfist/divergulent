@@ -163,19 +163,12 @@ def _category_rule_versions(registry: list[ledger_mod.RegisteredRule]) -> dict[s
 
 
 def _commit_periodically(conn, stats):
-    """Checkpoint the batch every ``COMMIT_EVERY`` fingerprints.
+    """Commit every ``COMMIT_EVERY`` fingerprints, so a late failure keeps the prefix.
 
-    A run records ~60k fingerprints in one transaction for speed.  That made an
-    exception anywhere in the run discard every row before it, and because the
-    input is deterministic the retry failed in exactly the same place -- so the
-    work could never be made, only lost.  Checkpointing keeps nearly all of the
-    single-transaction speed (one fsync per ``COMMIT_EVERY``) and makes the
-    recorder's idempotency do the rest: a re-run skips the committed prefix and
-    resumes where the failure was, rather than starting over.
-
-    A partial run is a valid ledger state, not a torn one: every decision and
-    observation it wrote is individually true and individually reconciled, so
-    committing between fingerprints cannot leave a half-recorded one.
+    A re-run skips the committed prefix through the recorder's idempotency and
+    resumes at the failure.  A partial run is a valid ledger state, not a torn
+    one: every row is individually true and reconciled, and commits fall between
+    fingerprints, so none is left half-recorded.
     """
     if stats.fingerprints % COMMIT_EVERY == 0:
         conn.commit()
@@ -186,13 +179,15 @@ def _record_error(conn, record, now, stats):
 
     The failure is made VISIBLE rather than counted and forgotten: the ledger is
     the audit trail, so a patch the pipeline could not look at leaves a row
-    saying so, carrying the representative sha and the exception.  Idempotent
+    saying so, carrying the exception and, in ``evidence``, the representative sha.  Idempotent
     like every other block -- a re-run over a corpus still missing the same blob
     finds its own row live and appends nothing.
     """
     stats.record_errors += 1
-    detail = record.representative_sha
-    evidence = record.error
+    # A constant detail keeps the report's by-detail tally to one line; the sha,
+    # which is unique per fingerprint, lives in the evidence.
+    detail = 'unreadable'
+    evidence = '%s: %s' % (record.representative_sha, record.error)
     if ledger_mod.live_observation_exists(
             conn, fingerprint=record.fingerprint, observed_by=_RECORD_ERROR_RULE_ID,
             rule_version=RECORD_ERROR_VERSION, detail=detail, evidence=evidence):
@@ -422,7 +417,7 @@ def record_to_ledger(conn, corpus_dir, index_path, *, now, registry=None, progre
 
         # ONE read of this fingerprint's observations, filtered four ways below
         # (record-error, dangerous-construct, injection, generated) instead of the same indexed
-        # SELECT issued three times per fingerprint -- ~180k queries over the corpus
+        # SELECT issued four times per fingerprint -- ~240k queries over the corpus
         # where the clean 93% used to issue none. Safe to snapshot ahead of the
         # writes because each block reads only its OWN kind/observed_by and writes
         # only that same slice, so no block can invalidate another's view. That

@@ -431,11 +431,7 @@ class CliTestCase(testtools.TestCase):
 
 
 class UnreadableFingerprintTestCase(testtools.TestCase):
-    """One unreadable body must not abort the pass over the rest.
-
-    The shared pass reads ~60k bodies; before these tests a single missing blob
-    raised out of the generator and took both its consumers with it.
-    """
+    """One unreadable body must not abort the pass over the rest."""
 
     def _corpus_missing(self, text):
         """A synthetic corpus with one body deleted from the store."""

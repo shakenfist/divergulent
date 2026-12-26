@@ -39,6 +39,7 @@ import os
 import sqlite3
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from divergulent.classify import content as content_mod
@@ -272,8 +273,19 @@ class UnreadableFingerprint:
     """Why the pass could not classify it, as ``'<ExceptionType>: <message>'``."""
 
 
-def iter_classified(corpus_dir: str, index_path: str):
-    """Yield one record per distinct fingerprint; ``Unreadable`` for the failures.
+def _describe_read_failure(exc: Exception) -> str:
+    """Describe a failed body read without the corpus path, which is not corpus content.
+
+    The text becomes ledger evidence and is exported, so it must not vary with
+    where the corpus happens to live.
+    """
+    if isinstance(exc, OSError):
+        return '%s: errno %s' % (type(exc).__name__, exc.errno)
+    return '%s: %s' % (type(exc).__name__, exc)
+
+
+def iter_classified(corpus_dir: str, index_path: str) -> Iterator[ClassifiedFingerprint | UnreadableFingerprint]:
+    """Yield one record per distinct fingerprint; :class:`UnreadableFingerprint` for the failures.
 
     The single shared per-fingerprint pass over the fingerprint index: for each
     distinct fingerprint (sorted for determinism) it reads the representative
@@ -285,7 +297,7 @@ def iter_classified(corpus_dir: str, index_path: str):
     place.  Pure apart from reading the index and the body files (no network, no
     subprocess).
 
-    A fingerprint whose body cannot be read or classified -- a blob missing from
+    A fingerprint whose body cannot be read -- a blob missing from
     the content-addressed store, a body that will not decode -- yields an
     :class:`UnreadableFingerprint` instead, so one bad patch cannot abort a pass
     over ~60k of them.  It is yielded rather than skipped because this generator
@@ -294,9 +306,10 @@ def iter_classified(corpus_dir: str, index_path: str):
     recorder files a visible ``record-error`` row.  Silently dropping it would
     make an unreadable corpus indistinguishable from a smaller one.
 
-    The guard covers the per-fingerprint work ONLY.  Reading the index itself
-    still raises: a fingerprint index that cannot be opened is not one bad
-    patch, and there is nothing to degrade to.
+    The guard covers the body read ONLY.  Reading the index and running the
+    extractors still raise: an index that cannot be opened, or an extractor that
+    fails on a body that did read, is systemic, and absorbing it would file one
+    error row per fingerprint and point the operator at the store.
     """
     groups = _read_fingerprint_groups(index_path)
     for fingerprint in sorted(groups):
@@ -304,10 +317,7 @@ def iter_classified(corpus_dir: str, index_path: str):
         rep_sha = group['rep_sha']
         try:
             body = measure.read_body(corpus_dir, rep_sha)
-            claim = extract_claim(group['rep_patch_name'], body)
-            prof = content_mod.profile(body)
-            verdict = classify_content(claim, prof, body)
-        except Exception as exc:  # noqa: BLE001 -- one bad patch must not abort the pass
+        except (OSError, UnicodeDecodeError) as exc:
             yield UnreadableFingerprint(
                 fingerprint=fingerprint,
                 n_occurrences=group['n_occurrences'],
@@ -315,10 +325,13 @@ def iter_classified(corpus_dir: str, index_path: str):
                 representative_sha=rep_sha,
                 representative_package=group['rep_package'],
                 representative_patch_name=group['rep_patch_name'],
-                error='%s: %s' % (type(exc).__name__, exc),
+                error=_describe_read_failure(exc),
             )
             continue
 
+        claim = extract_claim(group['rep_patch_name'], body)
+        prof = content_mod.profile(body)
+        verdict = classify_content(claim, prof, body)
         yield ClassifiedFingerprint(
             fingerprint=fingerprint,
             n_occurrences=group['n_occurrences'],

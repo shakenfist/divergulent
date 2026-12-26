@@ -168,22 +168,24 @@ Above that stats line the run may print, to stderr:
 
 ```
 RECORD ERRORS: 3 fingerprint(s) could not be read or classified; they carry
-a record-error observation and NO category decision
+a record-error observation and no category decision from this run
 ```
 
 That means the body the fingerprint index names is missing from the
 content-addressed store, or will not decode. The run **completes**: the
 affected fingerprints are skipped individually, each leaves a
-`record-error` observation naming its representative sha and the
-exception, and every other fingerprint is recorded as usual. They carry
-no category decision at all, so they are *unassessed*, never settled.
+`record-error` observation whose evidence names its representative sha and
+the exception, and every other fingerprint is recorded as usual. A
+fingerprint never recorded before carries no category decision, so it is
+*unassessed*, never settled; one recorded earlier keeps its earlier decision
+alongside the new observation.
 
 What to do:
 
 1. `divergulent-classify status` to confirm the corpus is the one you
    think it is.
 2. Re-run the corpus crawl for the affected packages — the observation's
-   `detail` is the sha, and `patches.jsonl` maps it back to
+   evidence starts with the sha, and `patches.jsonl` maps it back to
    `(source_package, version, patch_name)`. A truncated or interrupted
    crawl is the usual cause.
 3. `divergulent-classify record` again. A fingerprint that now reads is
