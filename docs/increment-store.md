@@ -111,9 +111,12 @@ timeout identically. A row's error begins `fetch-failed`, `refused`,
 `reconstruct-failed`, `local-failed` or `no-dsc`. A restarted crawl retries
 `fetch-failed` rows and `local-failed` rows (a fault on the crawling host, such
 as a full disk, not in the archive), and believes all the others. So
-`fetch-failed` does not show that retrying will help. In particular, the client refuses any response
-over 64 MiB, so a pair needing a larger file fails this way on every run,
-whatever the crawl's own size limits allow.
+`fetch-failed` does not show that retrying will help: throttling and a 404 look
+alike. A file too large to fetch is not left to that. The client refuses any
+response over 64 MiB, so an upload declaring a larger file is caught on its
+declared size before anything is fetched and recorded as `refused`, which is
+terminal -- that is why `refused` is a prefix of its own rather than another
+way for a download to fail.
 
 A package whose version list could not be fetched gets an `error` row with both
 versions null. If a later run lists it, its pairs get rows of their own and the

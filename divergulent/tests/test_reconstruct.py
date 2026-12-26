@@ -11,6 +11,7 @@ unpack it and count its lines. Nothing here builds or runs any of it.
 """
 
 import glob
+import gzip
 import os
 import subprocess
 import tarfile
@@ -568,3 +569,61 @@ class NoCommonAlgorithmTestCase(ScratchTestCase):
                                           run=run, workspace=self.scratch())
         self.assertIsInstance(result, ReconstructionFailure)
         self.assertEqual([], run.calls)
+
+
+class RemoveTreeTestCase(ScratchTestCase):
+    """The hardening remove_tree's docstring claims, exercised rather than read."""
+
+    def test_a_directory_the_archive_made_unenterable_is_still_removed(self):
+        root = self.write_tree(os.path.join(self.scratch(), 'tree'),
+                               {'locked/inside.txt': b'body\n'})
+        os.chmod(os.path.join(root, 'locked'), 0o500)
+        self.assertTrue(reconstruct.remove_tree(root))
+        self.assertFalse(os.path.lexists(root))
+
+    def test_a_link_out_of_the_tree_is_not_followed(self):
+        scratch = self.scratch()
+        outside = self.write_tree(os.path.join(scratch, 'outside'), {'keep.txt': b'keep\n'})
+        root = self.write_tree(os.path.join(scratch, 'tree'), {'file.txt': b'body\n'})
+        os.symlink(outside, os.path.join(root, 'escape'))
+        os.chmod(outside, 0o755)
+        self.assertTrue(reconstruct.remove_tree(root))
+        self.assertFalse(os.path.lexists(root))
+        # The link went with the tree; what it pointed at did not, and was not
+        # chmodded through the link on the way past either.
+        self.assertTrue(os.path.exists(os.path.join(outside, 'keep.txt')))
+        self.assertEqual(0o755, os.stat(outside).st_mode & 0o777)
+
+    def test_a_path_that_is_not_there_is_not_an_error(self):
+        self.assertTrue(reconstruct.remove_tree(os.path.join(self.scratch(), 'absent')))
+
+
+class ExpandedBytesTestCase(ScratchTestCase):
+    """A gzipped payload is bounded by what it expands to, not what it weighs."""
+
+    def _gzip_of(self, body):
+        path = os.path.join(self.scratch(), 'upload.diff.gz')
+        with gzip.open(path, 'wb') as handle:
+            handle.write(body)
+        return path
+
+    def test_a_gzip_is_counted_by_what_it_expands_to(self):
+        path = self._gzip_of(b'+a line of patch text\n' * 400000)
+        self.assertLess(os.path.getsize(path), 256 * 1024)
+        self.assertGreater(reconstruct.declared_unpacked_bytes([path]), 8 * 1000 * 1000)
+
+    def test_a_stream_of_zeros_is_not_read_as_an_empty_archive(self):
+        path = self._gzip_of(b'\0' * (4 * 1024 * 1024))
+        self.assertGreater(reconstruct.declared_unpacked_bytes([path]), 4 * 1024 * 1024 - 1)
+
+    def test_expansion_stops_at_the_limit_rather_than_reading_it_all(self):
+        path = self._gzip_of(b'+a line of patch text\n' * 400000)
+        total = reconstruct.declared_unpacked_bytes([path], limit=1024 * 1024)
+        self.assertGreater(total, 1024 * 1024)
+        self.assertLess(total, 8 * 1000 * 1000)
+
+    def test_a_file_that_is_not_compressed_counts_its_own_size(self):
+        path = os.path.join(self.scratch(), 'plain.diff')
+        with open(path, 'wb') as handle:
+            handle.write(b'x' * 4096)
+        self.assertEqual(4096, reconstruct.declared_unpacked_bytes([path]))

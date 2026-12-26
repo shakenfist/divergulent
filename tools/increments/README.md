@@ -72,7 +72,8 @@ cannot tell a 404 from a throttle, so a gap would be indistinguishable from an
 upload that changed nothing.
 
 A restart reads the file and skips what it holds, redoing only rows whose error
-begins `fetch-failed` -- the failures that may have been throttling. Fetched
+begins `fetch-failed` or `local-failed` -- the archive may have been throttling,
+and a fault on this host may have passed. Fetched
 files live under `files/<package>/by-hash/`, hard-linked into
 `files/<package>/<version>/` so each upload's components sit in one directory
 for `dpkg-source`; a file already stored is never fetched again.

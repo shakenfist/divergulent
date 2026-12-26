@@ -30,6 +30,7 @@ number invented for it.
 """
 from __future__ import annotations
 
+import gzip
 import io
 import lzma
 import os
@@ -60,6 +61,9 @@ MAX_UNPACK_BYTES = 256 * 1024 * 1024
 # Headers are walked before anything is unpacked, and members declaring no size
 # never raise the byte total, so the walk needs its own bound.
 MAX_ARCHIVE_MEMBERS = 500_000
+# Read a bounded payload in pieces, so a stream built to expand costs this much
+# memory at a time and no more.
+EXPAND_CHUNK_BYTES = 1024 * 1024
 
 # The packaging directory is the distro's own rather than upstream source, and
 # the quilt state directory is the unpacker's working copy of files the series
@@ -231,6 +235,28 @@ def source_archive_paths(dsc_path: str) -> list[str] | None:
             if os.path.isfile(os.path.join(directory, name))]
 
 
+def _expanded_bytes(path: str, *, ceiling: int | None) -> int:
+    """How many bytes a file no tar reader can open expands to, by reading it.
+
+    Nothing in a gzip stream declares its expanded size, so the only way to
+    bound one is to decompress it and stop at the ceiling. Reading stops there,
+    so a payload built to expand costs the ceiling rather than the disk. A file
+    that is not compressed at all falls back to its size, which is then exact.
+    """
+    try:
+        with gzip.open(path, 'rb') as stream:
+            total = 0
+            while True:
+                chunk = stream.read(EXPAND_CHUNK_BYTES)
+                if not chunk:
+                    return total
+                total += len(chunk)
+                if ceiling is not None and total > ceiling:
+                    return total
+    except (OSError, EOFError, zlib.error):
+        return os.path.getsize(path)
+
+
 def declared_unpacked_bytes(paths: Iterable[str], *, limit: int | None = None) -> int:
     """Total size the members of these archives declare, read from their headers.
 
@@ -242,26 +268,35 @@ def declared_unpacked_bytes(paths: Iterable[str], *, limit: int | None = None) -
     With a ``limit``, reading stops as soon as the running total passes it, so
     the figure returned is exact only while it is within the limit -- past it,
     it is a lower bound, which is all a caller about to refuse the upload
-    needs. A file no tar reader can open is counted at its size on disk, which
-    understates what it might expand to; that covers the ``1.0`` format's
-    gzipped diff, whose expanded size nothing declares.
+    needs. A file no tar reader can open is decompressed and counted, because a
+    gzip member declares nothing about its expanded size: the ``1.0`` format's
+    diff is 64 MiB of gzip at most on the wire and gigabytes once expanded, so
+    counting it at its size on disk would leave it unbounded.
     """
     total = 0
     for path in paths:
         try:
             archive = tarfile.open(path, 'r:*')
         except _ARCHIVE_ERRORS:
-            total += os.path.getsize(path)
+            total += _expanded_bytes(path, ceiling=None if limit is None else max(limit - total, 0))
             if limit is not None and total > limit:
                 return total
             continue
+        members = 0
         with archive:
-            for count, member in enumerate(archive, 1):
-                if count > MAX_ARCHIVE_MEMBERS:
+            for members, member in enumerate(archive, 1):
+                if members > MAX_ARCHIVE_MEMBERS:
                     raise tarfile.TarError('more than %d members' % MAX_ARCHIVE_MEMBERS)
                 total += member.size
                 if limit is not None and total > limit:
                     return total
+        if not members:
+            # A tar reader accepts a stream of zero bytes as an empty archive,
+            # because a zero block is how a tar ends. Such a stream declares
+            # nothing, so it is measured by what it expands to instead.
+            total += _expanded_bytes(path, ceiling=None if limit is None else max(limit - total, 0))
+            if limit is not None and total > limit:
+                return total
     return total
 
 
@@ -376,18 +411,22 @@ def upload_delta(from_dsc: str, to_dsc: str, *,
         remove_tree(scratch)
 
 
-def remove_tree(path: str) -> None:
-    """Delete an unpacked tree, including one an archive made read-only.
+def remove_tree(path: str) -> bool:
+    """Delete an unpacked tree, returning whether it is gone.
+
+    Including one an archive made read-only.
 
     A tarball may carry a directory with no write permission, which an
     ordinary delete cannot enter, so every directory is made writable first.
     Links are left alone, so one planted in the tree cannot redirect that to a
     directory outside it. Anything that still survives is left where it is
     rather than raised in place of a result: a crawl's next upload does not
-    depend on this one's files being gone.
+    depend on this one's files being gone. The caller is told, because a tree
+    that keeps surviving fills the disk the store shares and would otherwise do
+    it silently.
     """
     if os.path.islink(path) or not os.path.isdir(path):
-        return
+        return not os.path.lexists(path)
     for root, directories, _names in os.walk(path):
         for name in directories:
             target = os.path.join(root, name)
@@ -398,6 +437,7 @@ def remove_tree(path: str) -> None:
             except OSError:
                 pass
     shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
 
 
 def _changed_lines(before: str, after: str, *,

@@ -12,9 +12,11 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 
+import fixtures
 import testtools
 
 from divergulent import reconstruct
@@ -294,6 +296,15 @@ class CrawlTestCase(testtools.TestCase):
         self.assertEqual(1, stats.deltas)
         self.assertEqual('delta', _rows(self.work_dir)[-1]['state'])
 
+    def test_a_missing_unpacker_stops_rather_than_failing_every_pair(self):
+        archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2').add('alpha', '1.0-3')
+
+        def delta(from_dsc, to_dsc, *, workspace, max_unpack_bytes):
+            # What subprocess raises when the program itself is not on PATH.
+            raise FileNotFoundError(2, 'No such file or directory', reconstruct.DPKG_SOURCE)
+
+        self.assertRaises(FileNotFoundError, self._run, archive, delta=delta)
+
     def test_a_local_read_error_becomes_a_row_and_the_crawl_carries_on(self):
         archive = _Archive().add('alpha', '1.0-1').add('alpha', '1.0-2').add('alpha', '1.0-3')
         calls = []
@@ -516,3 +527,78 @@ class MainTestCase(testtools.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(2, crawl.main(
                 ['--work-dir', os.path.join(directory, 'increments'), '--budget-hours', '0']))
+
+
+class PreflightTestCase(testtools.TestCase):
+    """The tools the crawl cannot work without are checked before any request."""
+
+    def _without(self, missing):
+        real = shutil.which
+
+        def fake(name, *args, **kwargs):
+            return None if name == missing else real(name, *args, **kwargs)
+        return fake
+
+    def _empty_worklist(self, directory):
+        """A census naming no packages, so a crawl that starts reaches no host.
+
+        The point of the guard is that it refuses before the worklist is even
+        read. Pointing at an empty one means a regression shows up as a run
+        that succeeds, rather than as a test that goes to the network.
+        """
+        path = os.path.join(directory, 'worklist.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'single_blob': [], 'contains_blob': [],
+                       'corpus_build_date': '2026-06-21'}, handle)
+        return path
+
+    def _main_without(self, directory, missing):
+        self.useFixture(fixtures.MonkeyPatch('shutil.which', self._without(missing)))
+        return crawl.main(['--work-dir', os.path.join(directory, 'increments'),
+                           '--worklist', self._empty_worklist(directory)])
+
+    def test_a_missing_unpacker_is_refused_before_anything_is_fetched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(2, self._main_without(directory, reconstruct.DPKG_SOURCE))
+            # Refused before the store was even made, so no upload was fetched.
+            self.assertFalse(os.path.exists(os.path.join(directory, 'increments', 'files')))
+
+    def test_a_missing_diff_is_refused_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(2, self._main_without(directory, reconstruct.DIFF))
+
+    def test_both_tools_present_is_not_refused_here(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(0, crawl.main(
+                ['--work-dir', os.path.join(directory, 'increments'),
+                 '--worklist', self._empty_worklist(directory)]))
+
+
+class StorePlacementTestCase(testtools.TestCase):
+    """A file already sitting at the upload's path is not trusted on sight."""
+
+    def test_a_stale_file_is_replaced_rather_than_handed_over(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = crawl._Store(directory, max_bytes_total=1 << 30, max_file_bytes=1 << 26)
+            canonical = os.path.join(directory, 'canonical')
+            with open(canonical, 'wb') as handle:
+                handle.write(b'the fetched bytes\n')
+            placed = os.path.join(directory, 'pkg', '1-1', 'file.tar.gz')
+            os.makedirs(os.path.dirname(placed), exist_ok=True)
+            with open(placed, 'wb') as handle:
+                handle.write(b'half a file')
+            self.assertEqual(placed, store._place(canonical, placed))
+            with open(placed, 'rb') as handle:
+                self.assertEqual(b'the fetched bytes\n', handle.read())
+
+    def test_the_same_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = crawl._Store(directory, max_bytes_total=1 << 30, max_file_bytes=1 << 26)
+            canonical = os.path.join(directory, 'canonical')
+            with open(canonical, 'wb') as handle:
+                handle.write(b'body\n')
+            placed = os.path.join(directory, 'pkg', '1-1', 'file.tar.gz')
+            store._place(canonical, placed)
+            before = os.stat(placed).st_ino
+            store._place(canonical, placed)
+            self.assertEqual(before, os.stat(placed).st_ino)

@@ -8,10 +8,10 @@ library ``urllib`` to keep divergulent's runtime dependency surface minimal.
 '''
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
-import http.client
 import urllib.error
 import urllib.parse
 import urllib.request

@@ -115,6 +115,7 @@ class CrawlStats:
     no_pairs: int = 0
     interval_seconds: float = 0.0
     bytes_fetched: int = 0
+    trees_left: int = 0
     refused: str | None = None
 
 
@@ -276,12 +277,28 @@ class _Store:
         return self._place(canonical, os.path.join(self._dir, package, version, upload_file.name))
 
     def _place(self, canonical: str, path: str) -> str:
-        if not os.path.exists(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+        """Link the stored file into the upload's own directory.
+
+        An existing path is kept only when it is the same file as the stored
+        copy. A half-written one left by an interrupted fallback copy would
+        otherwise be handed to ``dpkg-source`` as though it had been fetched,
+        and the copy is staged under another name so it can never be seen
+        half-written in the first place.
+        """
+        if os.path.exists(path):
             try:
-                os.link(canonical, path)
+                if os.path.samefile(canonical, path):
+                    return path
             except OSError:
-                shutil.copyfile(canonical, path)
+                pass
+            os.unlink(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            os.link(canonical, path)
+        except OSError:
+            partial = path + '.partial'
+            shutil.copyfile(canonical, partial)
+            os.replace(partial, path)
         return path
 
 
@@ -309,7 +326,7 @@ def _pair(package: str, from_version: str, to_version: str, *, source, store: _S
             return _error_row(package, from_version, to_version, 'no-dsc: %s %s lists no .dsc' % (package, version))
         if index.total_bytes > max_unpack_bytes:
             return _error_row(package, from_version, to_version,
-                              'refused: %s %s declares %d bytes of downloads, past the %d byte extraction limit'
+                              'refused: %s %s declares %d bytes to download, past the %d byte ceiling'
                               % (package, version, index.total_bytes, max_unpack_bytes))
         # A file past what one response may carry can never be fetched, so the
         # upload is refused here rather than left to fail as a download that a
@@ -434,6 +451,15 @@ def crawl(packages: list[str], work_dir: str, *, make_source: Callable[[float], 
                 row = _pair(package, from_version, to_version, source=source, store=store,
                             indexes=indexes.setdefault(package, {}), delta=delta, workspace=workspace,
                             max_unpack_bytes=max_unpack_bytes)
+            except FileNotFoundError as error:
+                # A missing dpkg-source or diff is this host lacking a tool, not this upload
+                # being unreadable; recording it per pair would fetch every upload and then
+                # call all of them unavailable. subprocess names the program it could not
+                # run, which is what separates that from a file of this upload's going
+                # missing underneath us.
+                if error.filename in (reconstruct.DPKG_SOURCE, reconstruct.DIFF):
+                    raise
+                row = _error_row(package, from_version, to_version, 'local-failed: %s' % error)
             except OSError as error:
                 row = _error_row(package, from_version, to_version, 'local-failed: %s' % error)
             results.append(row)
@@ -443,6 +469,14 @@ def crawl(packages: list[str], work_dir: str, *, make_source: Callable[[float], 
     except StoreLimitExceeded as limit:
         stats.refused = str(limit)
     progress.finish()
+
+    # An unpacked tree that resists deletion is left where it is rather than
+    # raised, so the only way it becomes visible is by counting what is still
+    # in the workspace once the run is over. These share a disk with the store.
+    try:
+        stats.trees_left = len(os.listdir(workspace))
+    except OSError:
+        stats.trees_left = 0
 
     stats.bytes_fetched = store.bytes_fetched
     return stats
@@ -467,6 +501,9 @@ def print_summary(stats: CrawlStats) -> None:
     print('  errors:       %d' % stats.errors)
     print('  no pairs:     %d' % stats.no_pairs)
     print('bytes fetched: %d' % stats.bytes_fetched)
+    if stats.trees_left:
+        print('unpacked trees left behind: %d (in the work directory, under unpack/)'
+              % stats.trees_left)
 
 
 def _inside_repository(path: str) -> bool:
@@ -496,6 +533,13 @@ def main(argv: list[str] | None = None) -> int:
                         ('--max-extract-bytes', args.max_extract_bytes)):
         if value is not None and value <= 0:
             print('error: %s must be greater than zero' % name, file=sys.stderr)
+            return 2
+
+    for tool, debian_package in ((reconstruct.DPKG_SOURCE, 'dpkg-dev'), (reconstruct.DIFF, 'diffutils')):
+        if shutil.which(tool) is None:
+            print('error: %s is not on PATH; install %s first. Without it every upload would be '
+                  'fetched and then fail to unpack, spending the archive\'s bandwidth for nothing.'
+                  % (tool, debian_package), file=sys.stderr)
             return 2
 
     work_dir = os.path.abspath(args.work_dir)
