@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Hand-label sampled patches blind, on two axes, against exactly what the gate reads.
+
+Walks the members of a sampling frame (``sample.py``'s output), renders each one's diff body
+through the security-risk gate's own pipeline, asks two questions, and appends the answers to
+``--output``. The label set it builds is the measuring stick for the gate, so the gate's answer
+must not reach the person holding the stick: nothing here reads, prints or imports the gate's
+level, the LLM triage draft or its reasoning, the derived category or verdict, the review queue's
+routing reason, the external provenance detail, or the source package and patch name. The frame's
+members carry a band and a provenance detail because the label file needs them for re-weighting;
+they are copied from the frame to the output and are never rendered.
+
+The rendered text is built by calling the gate's helpers in the gate's order --
+``triage.diff_body``, then ``generated.project_residue_first`` for a fingerprint carrying a live
+``generated-content`` mark, then ``triage.cap_diff`` -- so a label and a score are made against
+identical input. Project, then cap: the cap must spend its budget on the hand-written residue.
+The cap is ``risk.RISK_MAX_DIFF_CHARS`` clamped down to ``injection.MAX_SCAN_CHARS``, because the
+gate is never shown text the injection tripwire did not screen and neither is a human.
+
+Each axis takes ``yes``, ``no`` or ``unclear``. ``unclear`` is a statement about the diff as
+shown, not about the adjudicator: a projected and capped diff can genuinely withhold the answer,
+and collapsing those into ``no`` would manufacture ground-truth negatives that the gate is then
+scored against. Kept separate, they can be reported as their own stratum and bounded in both
+directions; folded in either direction they silently move the measured rate.
+
+Every database is opened read-only; the only write is ``--output``, rewritten atomically after
+each answer so an interrupted session loses at most the item in hand. No ledger write, no network
+and no model call.
+
+Run from the repository root with ``PYTHONPATH=.``.
+
+Usage:
+
+    PYTHONPATH=. python3 tools/risk-framing/adjudicate.py <corpus_dir> --frame sample.json \\
+        --output labels.json --adjudicator NAME [--readjudicate FINGERPRINT]
+
+Re-running against the same frame and output continues where it stopped and re-asks nothing
+already decided. ``--readjudicate FINGERPRINT`` asks for one further independent pass over that
+fingerprint, recorded alongside the first rather than replacing it; repeating the fingerprint asks
+for one more again, so a finished re-adjudication is not re-asked when the command is re-run with
+the same arguments. A re-asked item renders byte-identically to its first pass, the earlier
+answers are never shown, and nothing says which pass is which.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import pathlib
+import sqlite3
+import sys
+import time
+import typing
+
+from divergulent.classify import generated
+from divergulent.classify import injection
+from divergulent.classify import measure
+from divergulent.classify import risk
+from divergulent.classify import triage
+
+AXES = ('fixes_security', 'alters_mechanism')
+
+_QUESTIONS = {
+    'fixes_security': 'Does this patch address a vulnerability?',
+    'alters_mechanism': (
+        'Does it change a security-relevant behaviour?\n'
+        '    (input or bounds validation, sizing, integer handling, auth or permission logic,\n'
+        '     crypto, privilege or sandbox handling, escaping of untrusted data, a hardening flag)'),
+}
+
+_ANSWERS = {'y': 'yes', 'n': 'no', 'u': 'unclear'}
+_CONFIDENCES = {'l': 'low', 'm': 'medium', 'h': 'high'}
+
+_SKIP = 'skip'
+_QUIT = 'quit'
+_CONTROLS = {'s': _SKIP, 'q': _QUIT}
+
+_RULE = '=' * 100
+
+
+class Quit(Exception):
+    """The adjudicator asked to stop, or stdin ended."""
+
+
+class GateDiff(typing.NamedTuple):
+    """The text the gate would send for a patch, and the shape of what it cost to get there."""
+
+    text: str
+    shown_chars: int
+    original_chars: int
+    truncated: bool
+    projected: bool
+
+
+def connect_read_only(path: str) -> contextlib.AbstractContextManager[sqlite3.Connection]:
+    """A closing, read-only connection to ``path``.
+
+    ``immutable`` is left off on purpose: the ledger may have a live writer, and ``immutable``
+    would make SQLite skip the locking which keeps these reads coherent.
+    """
+    uri = pathlib.Path(path).resolve().as_uri() + '?mode=ro'
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    return contextlib.closing(conn)
+
+
+def read_marks(ledger_path: str) -> dict[str, dict]:
+    """``{fingerprint: mark record}`` for every live generated-content mark in the ledger."""
+    with connect_read_only(ledger_path) as conn:
+        return generated.generated_marks(conn)
+
+
+def gate_diff(patch_text: str, mark_files: list[dict] | None = None) -> GateDiff:
+    """The gate's own rendering of one patch: claim-stripped, projected if marked, then capped."""
+    max_diff_chars = risk.RISK_MAX_DIFF_CHARS
+    if max_diff_chars <= 0 or max_diff_chars > injection.MAX_SCAN_CHARS:
+        max_diff_chars = injection.MAX_SCAN_CHARS
+
+    body = triage.diff_body(patch_text)
+    projected = False
+    if mark_files:
+        projection = generated.project_residue_first(body, mark_files)
+        body = projection.text
+        projected = projection.projected
+    capped, truncated, original_chars = triage.cap_diff(body, max_diff_chars)
+    return GateDiff(text=risk.risk_user_message(capped), shown_chars=len(capped),
+                    original_chars=original_chars, truncated=truncated, projected=projected)
+
+
+def render_item(shown: GateDiff, *, position: int, total: int, fingerprint: str) -> str:
+    """The full screen for one item: a position, the fingerprint, and the gate's diff text.
+
+    The position is the member's place in the frame rather than a count of what this session has
+    asked, so a re-adjudicated item renders exactly as it did the first time.
+    """
+    head = 'item %d of %d    %s    %d chars shown' % (position, total, fingerprint, shown.shown_chars)
+    return '%s\n%s\n%s\n\n%s' % (_RULE, head, _RULE, shown.text)
+
+
+def load_frame(path: str) -> dict:
+    """Read a sampling frame, checking it carries the members this tool needs."""
+    with open(path, encoding='utf-8') as handle:
+        frame = json.load(handle)
+    members = frame.get('members')
+    if not isinstance(members, list) or not members:
+        raise ValueError('%s: no members; is this a sample.py frame?' % path)
+    for member in members:
+        missing = [key for key in ('fingerprint', 'representative_sha256') if not member.get(key)]
+        if missing:
+            raise ValueError('%s: a member is missing %s' % (path, ', '.join(missing)))
+    return frame
+
+
+def new_labels(frame: dict) -> dict:
+    """An empty label file for ``frame``, carrying the frame's pin so the set says where it came from."""
+    return {
+        'pin': frame.get('pin', {}),
+        'frame': {
+            'population': frame.get('population'),
+            'sample_size': frame.get('sample_size'),
+            'allocation': frame.get('allocation'),
+        },
+        'labels': {},
+    }
+
+
+def load_labels(path: str, frame: dict) -> dict:
+    """Read an existing label file, or start one. A frame mismatch is refused, not merged."""
+    if not os.path.exists(path):
+        return new_labels(frame)
+    with open(path, encoding='utf-8') as handle:
+        state = json.load(handle)
+    if state.get('pin') != frame.get('pin'):
+        raise ValueError('%s was adjudicated against a different frame; labels from two frames '
+                         'cannot be pooled, so use a separate output file' % path)
+    state.setdefault('labels', {})
+    return state
+
+
+def save_labels(path: str, state: dict) -> None:
+    """Write ``state`` over ``path`` atomically, so an interrupted write cannot truncate the set."""
+    temporary = '%s.partial' % path
+    with open(temporary, 'w', encoding='utf-8') as handle:
+        json.dump(state, handle, sort_keys=True, indent=2)
+        handle.write('\n')
+    os.replace(temporary, path)
+
+
+def entry_for(state: dict, member: dict) -> dict:
+    """The label entry for ``member``, created from the frame's record of it if it is new.
+
+    ``band`` and ``provenance`` are carried here for re-weighting and are never rendered.
+    """
+    entry = state['labels'].setdefault(member['fingerprint'], {})
+    entry.setdefault('fingerprint', member['fingerprint'])
+    entry.setdefault('representative_sha256', member['representative_sha256'])
+    entry.setdefault('band', member.get('band'))
+    entry.setdefault('provenance', member.get('provenance'))
+    entry.setdefault('inclusion_probability', member.get('inclusion_probability'))
+    entry.setdefault('adjudications', [])
+    return entry
+
+
+def passes_wanted(fingerprint: str, readjudicate: list[str]) -> int:
+    """How many independent passes ``fingerprint`` is meant to carry."""
+    return 1 + readjudicate.count(fingerprint)
+
+
+def prompt(question: str, choices: dict[str, str]) -> str:
+    """Ask until one of ``choices`` or a control key comes back; raise :class:`Quit` on quit or EOF."""
+    keys = '/'.join('[%s]%s' % (key, value[1:]) for key, value in choices.items())
+    while True:
+        try:
+            answer = input('%s\n  %s, [s]kip, [q]uit: ' % (question, keys)).strip().lower()
+        except EOFError:
+            print()
+            raise Quit()
+        if answer in choices:
+            return choices[answer]
+        if _CONTROLS.get(answer) == _QUIT:
+            raise Quit()
+        if _CONTROLS.get(answer) == _SKIP:
+            return _SKIP
+        print('  not an answer: %r' % answer)
+
+
+def ask_item(shown: GateDiff, *, adjudicator: str) -> dict | None:
+    """Ask both axes, a confidence and a reason. ``None`` means the item was skipped undecided."""
+    started = time.monotonic()
+    record = {}
+    for axis in AXES:
+        answer = prompt('\n%s' % _QUESTIONS[axis], _ANSWERS)
+        if answer == _SKIP:
+            return None
+        record[axis] = answer
+    confidence = prompt('\nHow confident are you in that reading?', _CONFIDENCES)
+    if confidence == _SKIP:
+        return None
+    record['confidence'] = confidence
+    try:
+        record['reason'] = input('\nWhy, in a line: ').strip()
+    except EOFError:
+        print()
+        raise Quit()
+    record.update({
+        'adjudicator': adjudicator,
+        'recorded_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        'elapsed_seconds': round(time.monotonic() - started, 3),
+        'shown_chars': shown.shown_chars,
+        'original_chars': shown.original_chars,
+        'truncated': shown.truncated,
+        'projected': shown.projected,
+    })
+    return record
+
+
+def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudicator: str,
+               readjudicate: list[str]) -> dict[str, int]:
+    """Walk the frame asking for whatever passes are still owed. Returns a tally of what happened."""
+    marks = read_marks(os.path.join(corpus_dir, 'ledger.sqlite'))
+    members = frame['members']
+    tally = dict.fromkeys(('asked', 'skipped', 'unreadable', 'already_done'), 0)
+
+    for position, member in enumerate(members, start=1):
+        fingerprint = member['fingerprint']
+        entry = entry_for(state, member)
+        owed = passes_wanted(fingerprint, readjudicate) - len(entry['adjudications'])
+        if owed <= 0:
+            tally['already_done'] += 1
+            continue
+        try:
+            patch_text = measure.read_body(corpus_dir, member['representative_sha256'])
+        except (OSError, UnicodeDecodeError) as exc:
+            print('item %d of %d: body unreadable (%s); left undecided'
+                  % (position, len(members), type(exc).__name__), file=sys.stderr)
+            tally['unreadable'] += 1
+            continue
+        mark = marks.get(fingerprint)
+        shown = gate_diff(patch_text, mark['files'] if mark else None)
+
+        for _ in range(owed):
+            print('\n%s' % render_item(shown, position=position, total=len(members), fingerprint=fingerprint))
+            record = ask_item(shown, adjudicator=adjudicator)
+            if record is None:
+                tally['skipped'] += 1
+                break
+            entry['adjudications'].append(record)
+            save_labels(output, state)
+            tally['asked'] += 1
+    return tally
+
+
+def print_tally(tally: dict[str, int], state: dict, output: str) -> None:
+    """A counts-only summary of the session."""
+    decided = sum(1 for entry in state['labels'].values() if entry['adjudications'])
+    total = state.get('frame', {}).get('sample_size') or len(state['labels'])
+    print('\nadjudicated %d item(s) this session; %d skipped, %d unreadable, %d already decided'
+          % (tally['asked'], tally['skipped'], tally['unreadable'], tally['already_done']))
+    print('%d of %d frame members now carry a label; wrote %s' % (decided, total, output))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('corpus_dir', help='corpus directory holding ledger.sqlite and bodies/')
+    parser.add_argument('--frame', required=True, help="sample.py's sampling frame JSON")
+    parser.add_argument('--output', required=True, help='label file to append to (created if absent)')
+    parser.add_argument('--adjudicator', required=True, help='who is reading, recorded with every answer')
+    parser.add_argument('--readjudicate', action='append', default=[], metavar='FINGERPRINT',
+                        help='ask for one further independent pass over this member; repeatable')
+    args = parser.parse_args(argv)
+
+    for name in ('ledger.sqlite', 'bodies'):
+        path = os.path.join(args.corpus_dir, name)
+        if not os.path.exists(path):
+            print('error: %s not found' % path, file=sys.stderr)
+            return 2
+    if not args.adjudicator.strip():
+        print('error: --adjudicator must name someone', file=sys.stderr)
+        return 2
+
+    frame = load_frame(args.frame)
+    state = load_labels(args.output, frame)
+    unknown = sorted(set(args.readjudicate) - {member['fingerprint'] for member in frame['members']})
+    if unknown:
+        print('error: --readjudicate names %d fingerprint(s) absent from %s' % (len(unknown), args.frame),
+              file=sys.stderr)
+        return 2
+
+    try:
+        tally = adjudicate(args.corpus_dir, frame, state, args.output,
+                           adjudicator=args.adjudicator.strip(), readjudicate=args.readjudicate)
+    except (Quit, KeyboardInterrupt):
+        save_labels(args.output, state)
+        print('\nstopped; %s holds every answer given' % args.output)
+        return 0
+    print_tally(tally, state, args.output)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
