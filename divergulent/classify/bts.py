@@ -18,6 +18,18 @@ Unlike a CVE, a bug reference maps to no category, so the BTS check only ever
 produces a provenance corroboration/contradiction signal (``cross_reference``),
 never a settled category. Curation-side only: no client command imports
 ``classify/``.
+
+The index is deliberately UNSIGNED -- it is public data, regenerable at will from
+UDD, and nothing in it is a secret. But note the asymmetry, because
+"regenerable" is not the same as "integrity-irrelevant" for this input: the tier
+uses it as NEGATIVE evidence. A patch that cites a bug this index does not
+contain records a ``claim-unconfirmed`` observation, which is a nudge toward
+human review. So an index with rows REMOVED does not produce a wrong verdict; it
+produces a missing nudge, silently, on exactly the patch that carried a forged
+bug reference. The only control today is TLS to GitHub Releases, which ``--url``
+removes by design. Treat a hand-mirrored index as the operator's own
+responsibility, and prefer the default URL when the cross-reference is being
+relied on.
 """
 from __future__ import annotations
 

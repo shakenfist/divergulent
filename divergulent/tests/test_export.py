@@ -346,6 +346,67 @@ class TableOfTestCase(testtools.TestCase):
         self.assertEqual('meta', export._table_of('meta.jsonl'))
         self.assertRaises(ValueError, export._table_of, 'mystery.jsonl')
 
+    def test_a_traversing_shard_name_is_refused(self):
+        # 'decision-...' used to be prefix-matched, so a manifest could name a
+        # shard that starts with a known table and walks out of the export
+        # directory on the os.path.join that follows.
+        for name in ('decision-../../../../etc/hosts.jsonl',
+                     'decision/../../x.jsonl',
+                     'decision-x/y.jsonl',
+                     '/etc/decision.jsonl'):
+            self.assertRaises(ValueError, export._table_of, name)
+
+
+class HostileExportTestCase(ExportFixture, testtools.TestCase):
+    """load_export reads a manifest and rows from a directory it is handed.
+
+    The reviews repository is the trust anchor, so neither of these is reachable
+    without write access to it -- but a name from a file reaching os.path.join,
+    and a JSON key reaching an INSERT as a column name, are not things to leave
+    to the anchor holding.
+    """
+
+    def _export_with(self, shards, rows=1):
+        export_dir = self._tmp('hostile')
+        os.makedirs(export_dir)
+        for name, records in shards.items():
+            path = os.path.join(export_dir, os.path.basename(name))
+            with open(path, 'w', encoding='utf-8') as handle:
+                for record in records:
+                    handle.write(export._dumps(record) + '\n')
+        manifest = {'export_schema': 2, 'shards': sorted(shards), 'rows': rows}
+        with open(os.path.join(export_dir, export.MANIFEST_NAME), 'w', encoding='utf-8') as handle:
+            handle.write(export._dumps(manifest) + '\n')
+        return export_dir
+
+    def test_an_unknown_column_is_refused(self):
+        # The row's keys are interpolated into the INSERT as column names; they
+        # cannot be bound parameters, so they are checked instead of trusted.
+        export_dir = self._export_with({
+            'meta.jsonl': [{'key': 'schema_version', 'value': '2'}],
+            'decision-2026-W26.jsonl': [
+                {'id': 1, 'fingerprint': 'fp-a', 'category': 'test', 'confidence': 'high',
+                 'decided_by': 'test-only', 'rule_version': 1, 'kind': 'heuristic',
+                 'decided_at': '2026-06-26T00:00:00Z', 'verified': 0,
+                 'category) VALUES (1); DROP TABLE decision; --': 'x'}],
+        })
+        error = self.assertRaises(
+            ValueError, export.load_export, export_dir, self._tmp('rebuilt.sqlite'))
+        self.assertIn('does not have', str(error))
+
+    def test_a_known_column_set_still_imports(self):
+        export_dir = self._export_with({
+            'meta.jsonl': [{'key': 'schema_version', 'value': '2'}],
+            'decision-2026-W26.jsonl': [
+                {'id': 1, 'fingerprint': 'fp-a', 'category': 'test', 'confidence': 'high',
+                 'decided_by': 'test-only', 'rule_version': 1, 'kind': 'heuristic',
+                 'decided_at': '2026-06-26T00:00:00Z', 'verified': 0}],
+        })
+        conn = export.load_export(export_dir, self._tmp('rebuilt.sqlite'))
+        self.addCleanup(conn.close)
+        self.assertEqual(
+            1, conn.execute('SELECT COUNT(*) FROM decision').fetchone()[0])
+
 
 class MainTestCase(ExportFixture, testtools.TestCase):
 

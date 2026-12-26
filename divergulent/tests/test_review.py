@@ -1201,6 +1201,37 @@ class ResolveFingerprintTestCase(testtools.TestCase):
         self.assertIsNone(resolved)
         self.assertEqual([], matches)
 
+    def test_a_wildcard_matches_nothing_rather_than_everything(self):
+        # A prefix, not a pattern: unescaped, '%' matched every fingerprint in
+        # the ledger, so whether it resolved turned on how many there were.
+        conn = self._ledger('a' * 64, 'b' * 64)
+        resolved, matches = review.resolve_fingerprint(conn, '%')
+        self.assertIsNone(resolved)
+        self.assertEqual([], matches)
+
+    def test_an_underscore_is_literal(self):
+        # LIKE's single-character wildcard: 'a_c' must not resolve 'abc'.
+        conn = self._ledger('abc' + '0' * 61)
+        resolved, matches = review.resolve_fingerprint(conn, 'a_c')
+        self.assertIsNone(resolved)
+        self.assertEqual([], matches)
+
+
+class PageSanitisesTestCase(testtools.TestCase):
+    """``_page`` must run its text through the terminal guard, both routes.
+
+    The guard itself is tested in test_terminal.py; what matters here is that
+    the display path uses it -- $PAGER is the reviewer's own, and with no tty
+    _page prints directly.
+    """
+
+    def test_page_sanitises_before_printing(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            review._page('x\x1b[2Jy')
+        self.assertNotIn('\x1b', buffer.getvalue())
+        self.assertIn('<U+001B>', buffer.getvalue())
+
 
 class RequeueTestCase(ReviewFixture, testtools.TestCase):
     """``requeue_one`` supersedes the live human verdict and makes the fingerprint

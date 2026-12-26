@@ -33,7 +33,17 @@ CLAIM_RULE_VERSION = 1
 # CVE pattern (NIST canonical form).
 # ---------------------------------------------------------------------------
 
-_CVE_RE = re.compile(r'CVE-\d{4}-\d{4,}', re.IGNORECASE)
+# Bounded on both ends. The digit run was open, and _extract_cves had no count
+# cap, so a header could declare arbitrarily many arbitrarily long "CVEs" -- each
+# of which verify_cve then queries and whose ids are joined into a stored
+# contradiction reason. NIST ids are four digits and a sequence number; ten
+# digits is already far past anything issued.
+_CVE_RE = re.compile(r'CVE-\d{4}-\d{4,10}', re.IGNORECASE)
+
+# The most CVE ids read from one patch header. A real patch cites a handful; a
+# header citing more than this is not a patch we can usefully cross-reference,
+# and the excess is dropped rather than queried.
+MAX_CVES_PER_HEADER = 32
 
 # ---------------------------------------------------------------------------
 # Keyword lists — provisional, versioned with CLAIM_RULE_VERSION.
@@ -194,11 +204,18 @@ def _extract_header_text(text: str) -> str:
 
 
 def _extract_cves(header_text: str) -> list[str]:
-    """Return de-duplicated, upper-cased CVE ids in first-seen order."""
+    """Return de-duplicated, upper-cased CVE ids in first-seen order.
+
+    At most :data:`MAX_CVES_PER_HEADER`: every id extracted becomes a Security
+    Tracker lookup and can land in a stored reason string, and the header is
+    author-controlled.
+    """
     seen: dict[str, None] = {}
     for m in _CVE_RE.finditer(header_text):
         cve = m.group(0).upper()
         seen[cve] = None
+        if len(seen) >= MAX_CVES_PER_HEADER:
+            break
     return list(seen)
 
 

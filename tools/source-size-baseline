@@ -10,5 +10,5 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-1621 divergulent/classify/review.py
+1639 divergulent/classify/review.py
 1561 divergulent/tests/test_generated.py

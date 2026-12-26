@@ -257,6 +257,17 @@ interchangeable; pick whichever suits the session. Human verdicts are
 signed with Sigstore and top the precedence order — nothing outranks
 them.
 
+**Your Sigstore identity becomes public.** Signing binds the decision to
+the OIDC identity you authenticated with — an email address — and that
+address is stored in the decision row's `signed_by`, exported to JSONL,
+and committed to the *public* `shakenfist/divergulent-reviews`
+repository. That is the point of it: a human verdict outranks every other
+tier, so it carries who stood behind it. It does **not** reach the
+published classification bundle, so a client reading a verdict never
+sees it. Choose the identity you are willing to have in a public git
+history before the first signature, because superseding a decision does
+not remove the row that carried it.
+
 - `review` drains the priority queue in the terminal, `--limit`
   defaulting to 10, and authenticates to Sigstore **once** per session.
 - `web` binds loopback only, port 8765 by default (`--host`/`--port`),

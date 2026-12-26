@@ -238,6 +238,69 @@ def _disagreeing_patches():
     return _StubPatches({'bash': DivergenceSummary('bash', '5.2-1', '3.0 (quilt)', 99, DivergenceState.PATCHED)})
 
 
+class VerifyBeforeDecompressTestCase(testtools.TestCase):
+    """`cache pull` and `cache verify` check the signature before parsing.
+
+    bundle.loads gzip-decompresses, and the 64 MB download cap bounds the
+    compressed bytes only. The audit raised this against
+    `pull-classification`; `cache pull` and `cache verify` had the same order.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.cache_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.cache_dir, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {'DIVERGULENT_CACHE_DIR': self.cache_dir})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _bomb(self):
+        import gzip as _gzip
+        data = _gzip.compress(b'\0' * (64 * 1024 * 1024))
+        self.assertLess(len(data), 256 * 1024)
+        return data
+
+    def _refuse(self, artifact, signature, **kwargs):
+        return verify.SignatureResult(verify.SignatureStatus.FAILED, 'not signed by the builder')
+
+    def _spy_loads(self, parsed):
+        def loads(raw):
+            parsed.append(len(raw))
+            raise AssertionError('the bundle was decompressed before its signature was checked')
+        return loads
+
+    def test_pull_does_not_parse_a_badly_signed_bundle(self):
+        parsed = []
+        http = FakeDownloadHttp(self._bomb(), signature=b'{"signature": "forged"}')
+        err = io.StringIO()
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.cli._http_client', return_value=http), \
+                mock.patch('divergulent.verify.verify_signature', self._refuse), \
+                mock.patch.object(bundle, 'loads', self._spy_loads(parsed)), \
+                contextlib.redirect_stderr(err):
+            rc = cli.main(['cache', 'pull'])
+        self.assertEqual(1, rc)
+        self.assertEqual([], parsed)
+        self.assertIn('verification failed', err.getvalue())
+
+    def test_verify_does_not_parse_a_badly_signed_stored_bundle(self):
+        parsed = []
+        path = bundle.stored_path(self.cache_dir, 'trixie')
+        with open(path, 'wb') as handle:
+            handle.write(self._bomb())
+        with open(str(path) + verify.SIGNATURE_SUFFIX, 'wb') as handle:
+            handle.write(b'{"signature": "forged"}')
+        err = io.StringIO()
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.verify.verify_signature', self._refuse), \
+                mock.patch.object(bundle, 'loads', self._spy_loads(parsed)), \
+                contextlib.redirect_stderr(err):
+            rc = cli.main(['cache', 'verify'])
+        self.assertEqual(1, rc)
+        self.assertEqual([], parsed)
+        self.assertIn('failed verification', err.getvalue())
+
+
 class CachePullTestCase(testtools.TestCase):
 
     def setUp(self):

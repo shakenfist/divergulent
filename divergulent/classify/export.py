@@ -57,6 +57,7 @@ import datetime
 import functools
 import json
 import os
+import re
 import sqlite3
 from typing import Iterator
 
@@ -153,13 +154,24 @@ def _shard_name(table: str, suffix: str | None) -> str:
     return '%s-%s.jsonl' % (table, suffix) if suffix else '%s.jsonl' % table
 
 
+# A shard filename is a table name, optionally a '-' and a shard suffix, then
+# '.jsonl'. The manifest naming it is read from a directory the import is handed,
+# and the name reaches both os.path.join and a table lookup -- so it is matched
+# whole against this, not merely prefix-tested. 'decision-../../../etc/hosts.jsonl'
+# starts with a known table name and traverses.
+_SHARD_NAME_RE = re.compile(r'^(%s)(-[A-Za-z0-9_-]+)?\.jsonl$' % '|'.join(_ALL_TABLES))
+
+
 def _table_of(shard_filename: str) -> str:
-    """The table a shard file belongs to, from its name (the inverse of naming)."""
-    stem = shard_filename[:-len('.jsonl')] if shard_filename.endswith('.jsonl') else shard_filename
-    for table in _ALL_TABLES:
-        if stem == table or stem.startswith(table + '-'):
-            return table
-    raise ValueError('shard %r does not map to a known table' % shard_filename)
+    """The table a shard file belongs to, from its name (the inverse of naming).
+
+    Rejects anything that is not exactly ``<table>[-<suffix>].jsonl``, which is
+    also what keeps the name safe to join onto the export directory.
+    """
+    match = _SHARD_NAME_RE.match(shard_filename)
+    if match is None:
+        raise ValueError('shard %r does not map to a known table' % shard_filename)
+    return match.group(1)
 
 
 def export_shards(conn: sqlite3.Connection) -> Iterator[tuple[str, list[str]]]:
@@ -255,6 +267,7 @@ def load_export(export_dir: str, dest_path: str) -> sqlite3.Connection:
 
     for name in manifest['shards']:
         table = _table_of(name)
+        known_columns = frozenset(_columns(conn, table))
         with open(os.path.join(export_dir, name), encoding='utf-8') as handle:
             for raw in handle:
                 line = raw.strip()
@@ -262,6 +275,14 @@ def load_export(export_dir: str, dest_path: str) -> sqlite3.Connection:
                     continue
                 record = json.loads(line)
                 columns = list(record.keys())
+                # The keys are interpolated into the INSERT as column names, so
+                # they are checked against the table's real columns rather than
+                # trusted: a key is data from a file, and a column name cannot be
+                # a bound parameter.
+                unknown = [column for column in columns if column not in known_columns]
+                if unknown:
+                    raise ValueError('shard %r names columns %s that %s does not have'
+                                     % (name, ', '.join(sorted(unknown)), table))
                 placeholders = ', '.join('?' for _ in columns)
                 conn.execute(
                     'INSERT INTO %s (%s) VALUES (%s)'
