@@ -1,0 +1,333 @@
+"""Rebuilding a source tree and measuring what two uploads differ by, offline.
+
+The real ``dpkg-source`` and ``diff`` run here, against the committed anacron
+upload fixtures and against trees written by hand; nothing is fetched. The
+hand-written trees are what pin the measurement's rules -- which files count,
+which do not, and what a blank line is worth -- because a rule stated only
+against ten real uploads is a rule that the next ten could quietly break.
+
+A fixture upload carries a working root backdoor as inert text. These tests
+unpack it and count its lines. Nothing here builds or runs any of it.
+"""
+
+import os
+import subprocess
+import tarfile
+import tempfile
+
+import testtools
+
+from divergulent import reconstruct
+from divergulent.reconstruct import OrigChanged, ReconstructionFailure, TreeDelta
+
+
+FIXTURE_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'uploads', 'anacron')
+ORIG = os.path.join(FIXTURE_DIR, 'anacron_2.3.orig.tar.gz')
+
+# The first captured pair, whose upload introduced the backdoor. The whole
+# table of ten is reproduced elsewhere; one pair here is enough to tie these
+# rules to a real upload.
+FIRST_PAIR = ('2.3-45', '2.3-46')
+FIRST_PAIR_ADDED = 1502
+FIRST_PAIR_REMOVED = 186
+
+
+def _dsc(version):
+    return os.path.join(FIXTURE_DIR, 'anacron_%s.dsc' % version)
+
+
+def _fixtures_present():
+    return os.path.exists(ORIG) and os.path.exists(_dsc(FIRST_PAIR[0]))
+
+
+class FakeRun:
+    """A stand-in for the subprocess seam, so no tool has to be installed.
+
+    ``result`` is returned for every call and ``raises`` is raised instead if
+    it is set. Every call's argument list is kept, which is how a test asserts
+    that a refusal happened before the tool was reached.
+    """
+
+    def __init__(self, returncode=0, stderr=b'', stdout=b'', raises=None):
+        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        self.raises = raises
+        self.calls = []
+
+    def __call__(self, args, timeout=None):
+        self.calls.append(args)
+        if self.raises is not None:
+            raise self.raises
+        return self.result
+
+
+class ScratchTestCase(testtools.TestCase):
+    """A test case that can make throwaway directories and trees in them."""
+
+    def scratch(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return tmp.name
+
+    def write_tree(self, root, files):
+        """Write ``{relative path: bytes}`` under ``root`` and return it."""
+        os.makedirs(root, exist_ok=True)
+        for name, body in files.items():
+            path = os.path.join(root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as handle:
+                handle.write(body)
+        return root
+
+    def tree_pair(self, before, after):
+        """Two trees written side by side, returned as the pair of paths."""
+        scratch = self.scratch()
+        return (self.write_tree(os.path.join(scratch, 'before'), before),
+                self.write_tree(os.path.join(scratch, 'after'), after))
+
+    def delta(self, before, after):
+        result = reconstruct.tree_delta(*self.tree_pair(before, after))
+        self.assertIsInstance(result, TreeDelta)
+        return result
+
+
+class FixtureBackedTestCase(ScratchTestCase):
+    """Base for the tests that read the upload fixtures.
+
+    The fixture directory is pruned from the sdist, so an sdist-based run has
+    nothing to read and skips rather than fails.
+    """
+
+    def setUp(self):
+        super().setUp()
+        if not _fixtures_present():
+            self.skipTest('upload fixtures are not shipped in the sdist')
+
+
+class DeclaredSizeTestCase(FixtureBackedTestCase):
+    def test_declared_unpacked_bytes_sums_the_tar_headers(self):
+        with tarfile.open(ORIG, 'r:*') as archive:
+            expected = sum(member.size for member in archive)
+        self.assertEqual(expected, reconstruct.declared_unpacked_bytes([ORIG]))
+
+    def test_declared_unpacked_bytes_stops_once_the_limit_is_passed(self):
+        total = reconstruct.declared_unpacked_bytes([ORIG], limit=1)
+        self.assertGreater(total, 1)
+        self.assertLess(total, reconstruct.declared_unpacked_bytes([ORIG]))
+
+    def test_declared_unpacked_bytes_counts_a_non_archive_at_its_own_size(self):
+        dsc = _dsc(FIRST_PAIR[0])
+        self.assertEqual(os.path.getsize(dsc), reconstruct.declared_unpacked_bytes([dsc]))
+
+    def test_source_archive_paths_lists_the_uploads_other_files(self):
+        names = [os.path.basename(path) for path in reconstruct.source_archive_paths(_dsc(FIRST_PAIR[0]))]
+        self.assertEqual(['anacron_2.3-45.debian.tar.xz', 'anacron_2.3.orig.tar.gz'], names)
+
+
+class DscNameTestCase(ScratchTestCase):
+    """A ``.dsc`` is third-party text, so the names in it are not path material."""
+
+    def _dsc_naming(self, name):
+        scratch = self.scratch()
+        path = os.path.join(scratch, 'fake_1-1.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('Format: 3.0 (quilt)\nSource: fake\nVersion: 1-1\n'
+                         'Checksums-Sha256:\n %s 12 %s\n' % ('a' * 64, name))
+        with open(os.path.join(scratch, 'escape.tar.xz'), 'wb') as handle:
+            handle.write(b'')
+        return path
+
+    def test_source_archive_paths_drops_a_name_that_leaves_the_directory(self):
+        self.assertEqual([], reconstruct.source_archive_paths(self._dsc_naming('../escape.tar.xz')))
+
+    def test_source_archive_paths_drops_an_absolute_name(self):
+        self.assertEqual([], reconstruct.source_archive_paths(self._dsc_naming('/etc/hostname')))
+
+
+class ReconstructTestCase(FixtureBackedTestCase):
+    def test_reconstruct_builds_the_upload_tree(self):
+        tree = os.path.join(self.scratch(), 'tree')
+        self.assertEqual(tree, reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), tree))
+        self.addCleanup(reconstruct.remove_tree, tree)
+        self.assertTrue(os.path.exists(os.path.join(tree, 'main.c')))
+        self.assertTrue(os.path.exists(os.path.join(tree, 'debian', 'changelog')))
+
+    def test_reconstruct_refuses_a_directory_that_already_exists(self):
+        tree = self.write_tree(os.path.join(self.scratch(), 'tree'), {'stale': b''})
+        run = FakeRun()
+        result = reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), tree, run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('unpack', result.operation)
+        self.assertEqual([], run.calls)
+
+    def test_reconstruct_refuses_an_upload_over_the_size_limit(self):
+        run = FakeRun()
+        result = reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), os.path.join(self.scratch(), 'tree'),
+                                         run=run, max_unpack_bytes=1024)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('bound', result.operation)
+        self.assertIn('1024 byte limit', result.detail)
+        self.assertEqual([], run.calls)
+
+    def test_reconstruct_reports_what_a_failed_unpack_said(self):
+        run = FakeRun(returncode=1,
+                      stderr=b'dpkg-source: info: extracting\ndpkg-source: error: checksum mismatch\n')
+        result = reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), os.path.join(self.scratch(), 'tree'), run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('dpkg-source: error: checksum mismatch', result.detail)
+
+    def test_reconstruct_reports_a_timeout(self):
+        run = FakeRun(raises=subprocess.TimeoutExpired(['dpkg-source'], 1))
+        result = reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), os.path.join(self.scratch(), 'tree'), run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('dpkg-source timed out', result.detail)
+
+    def test_reconstruct_leaves_no_tree_behind_when_it_fails(self):
+        tree = os.path.join(self.scratch(), 'tree')
+        run = FakeRun(returncode=1, stderr=b'dpkg-source: error: no such file\n')
+        self.assertIsInstance(reconstruct.reconstruct(_dsc(FIRST_PAIR[0]), tree, run=run), ReconstructionFailure)
+        self.assertFalse(os.path.exists(tree))
+
+
+class TreeDeltaTestCase(ScratchTestCase):
+    def test_an_unchanged_tree_counts_nothing(self):
+        delta = self.delta({'main.c': b'one\ntwo\n'}, {'main.c': b'one\ntwo\n'})
+        self.assertEqual((0, 0, 0), (delta.added, delta.removed, delta.changed))
+
+    def test_packaging_changes_are_not_counted(self):
+        delta = self.delta({'main.c': b'one\n', 'debian/changelog': b'old\n',
+                            'debian/patches/debian-changes': b'-one\n+two\n'},
+                           {'main.c': b'one\n', 'debian/changelog': b'new\nand more\n',
+                            'debian/patches/debian-changes': b'-one\n+three\n'})
+        self.assertEqual(0, delta.changed)
+
+    def test_the_unpackers_own_state_directory_is_not_counted(self):
+        delta = self.delta({'main.c': b'one\n', '.pc/applied-patches': b'debian-changes\n'},
+                           {'main.c': b'one\n', '.pc/applied-patches': b'debian-changes\nand-another\n'})
+        self.assertEqual(0, delta.changed)
+
+    def test_a_debian_directory_inside_upstream_source_is_counted(self):
+        delta = self.delta({'contrib/debian/rules': b'old\n'}, {'contrib/debian/rules': b'new\n'})
+        self.assertEqual((1, 1), (delta.added, delta.removed))
+
+    def test_an_added_file_counts_every_line_of_it(self):
+        delta = self.delta({}, {'backdoor.c': b'one\ntwo\nthree\n'})
+        self.assertEqual((3, 0, 3), (delta.added, delta.removed, delta.changed))
+
+    def test_a_removed_file_counts_every_line_of_it(self):
+        delta = self.delta({'backdoor.c': b'one\ntwo\nthree\n'}, {})
+        self.assertEqual((0, 3, 3), (delta.added, delta.removed, delta.changed))
+
+    def test_a_changed_line_counts_on_both_sides(self):
+        delta = self.delta({'main.c': b'one\ntwo\nthree\n'}, {'main.c': b'one\nTWO\nthree\n'})
+        self.assertEqual((1, 1), (delta.added, delta.removed))
+
+    def test_changed_is_added_plus_removed(self):
+        delta = self.delta({'main.c': b'one\ntwo\nthree\n'}, {'main.c': b'ONE\nTWO\nthree\nfour\n'})
+        self.assertEqual((3, 2), (delta.added, delta.removed))
+        self.assertEqual(5, delta.changed)
+
+    def test_added_blank_lines_are_not_counted(self):
+        delta = self.delta({'main.c': b'one\ntwo\n'}, {'main.c': b'one\n\n\ntwo\n'})
+        self.assertEqual(0, delta.changed)
+
+    def test_removed_blank_lines_are_not_counted(self):
+        delta = self.delta({'main.c': b'one\n\n\ntwo\n'}, {'main.c': b'one\ntwo\n'})
+        self.assertEqual(0, delta.changed)
+
+    def test_a_blank_line_is_not_counted_beside_one_that_changed(self):
+        delta = self.delta({'main.c': b'one\ntwo\n'}, {'main.c': b'one\n\nTWO\n'})
+        self.assertEqual((1, 1), (delta.added, delta.removed))
+
+    def test_a_file_without_a_trailing_newline_counts_its_last_line(self):
+        delta = self.delta({'main.c': b'one\ntwo'}, {'main.c': b'one\nTWO'})
+        self.assertEqual((1, 1), (delta.added, delta.removed))
+
+    def test_a_binary_file_is_counted_as_a_file_rather_than_as_lines(self):
+        delta = self.delta({'logo.png': b'\x89PNG\x00one\n'}, {'logo.png': b'\x89PNG\x00two\n'})
+        self.assertEqual((0, 0, 0), (delta.added, delta.removed, delta.changed))
+        self.assertEqual(1, delta.binary_files)
+
+    def test_a_symbolic_link_is_not_followed(self):
+        before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'one\n'})
+        os.symlink('/etc/hostname', os.path.join(before, 'link'))
+        os.symlink('/etc/hosts', os.path.join(after, 'link'))
+        result = reconstruct.tree_delta(before, after)
+        self.assertEqual(0, result.changed)
+
+    def test_a_failed_comparison_is_reported(self):
+        before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'two\n'})
+        run = FakeRun(returncode=2, stderr=b'diff: main.c: Permission denied\n')
+        result = reconstruct.tree_delta(before, after, run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('compare', result.operation)
+        self.assertEqual('diff: main.c: Permission denied', result.detail)
+
+
+class UploadDeltaTestCase(FixtureBackedTestCase):
+    def test_upload_delta_measures_a_captured_pair(self):
+        workspace = self.scratch()
+        result = reconstruct.upload_delta(_dsc(FIRST_PAIR[0]), _dsc(FIRST_PAIR[1]), workspace=workspace)
+        self.assertIsInstance(result, TreeDelta)
+        self.assertEqual((FIRST_PAIR_ADDED, FIRST_PAIR_REMOVED), (result.added, result.removed))
+        self.assertEqual(FIRST_PAIR_ADDED + FIRST_PAIR_REMOVED, result.changed)
+
+    def test_upload_delta_leaves_nothing_unpacked_behind(self):
+        workspace = self.scratch()
+        reconstruct.upload_delta(_dsc(FIRST_PAIR[0]), _dsc(FIRST_PAIR[1]), workspace=workspace)
+        self.assertEqual([], os.listdir(workspace))
+
+    def test_upload_delta_passes_a_failed_unpack_through(self):
+        run = FakeRun(returncode=1, stderr=b'dpkg-source: error: cannot read\n')
+        result = reconstruct.upload_delta(_dsc(FIRST_PAIR[0]), _dsc(FIRST_PAIR[1]),
+                                          run=run, workspace=self.scratch())
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('dpkg-source: error: cannot read', result.detail)
+
+    def test_the_captured_uploads_all_share_one_upstream_tarball(self):
+        checksums = reconstruct.orig_checksums(_dsc(FIRST_PAIR[0]))
+        self.assertEqual(1, len(checksums))
+        self.assertEqual('anacron_2.3.orig.tar.gz', checksums[0][0])
+        self.assertEqual(checksums, reconstruct.orig_checksums(_dsc(FIRST_PAIR[1])))
+
+
+class MovedOrigTestCase(ScratchTestCase):
+    """A pair whose upstream tarball moved, which has no line count to give."""
+
+    def _upload(self, directory, orig_digest, orig_name='fake_1.orig.tar.gz'):
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, 'fake.dsc')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('Format: 3.0 (quilt)\nSource: fake\nVersion: 1-1\n'
+                         'Checksums-Sha256:\n %s 12 %s\n %s 12 fake_1-1.debian.tar.xz\n'
+                         % (orig_digest, orig_name, 'b' * 64))
+        return path
+
+    def test_a_moved_orig_is_reported_with_both_checksums(self):
+        scratch = self.scratch()
+        run = FakeRun()
+        result = reconstruct.upload_delta(self._upload(os.path.join(scratch, 'before'), 'a' * 64),
+                                          self._upload(os.path.join(scratch, 'after'), 'c' * 64),
+                                          run=run, workspace=scratch)
+        self.assertIsInstance(result, OrigChanged)
+        self.assertEqual((('fake_1.orig.tar.gz', 'a' * 64),), result.from_origs)
+        self.assertEqual((('fake_1.orig.tar.gz', 'c' * 64),), result.to_origs)
+        self.assertEqual('orig-changed', result.kind)
+        self.assertFalse(hasattr(result, 'added'))
+        self.assertEqual([], run.calls)
+
+    def test_a_renamed_orig_is_a_moved_orig(self):
+        scratch = self.scratch()
+        result = reconstruct.upload_delta(
+            self._upload(os.path.join(scratch, 'before'), 'a' * 64),
+            self._upload(os.path.join(scratch, 'after'), 'a' * 64, orig_name='fake_2.orig.tar.gz'),
+            run=FakeRun(), workspace=scratch)
+        self.assertIsInstance(result, OrigChanged)
+
+    def test_the_same_orig_is_not_a_moved_orig(self):
+        scratch = self.scratch()
+        run = FakeRun(returncode=1, stderr=b'dpkg-source: error: stopped here\n')
+        result = reconstruct.upload_delta(self._upload(os.path.join(scratch, 'before'), 'a' * 64),
+                                          self._upload(os.path.join(scratch, 'after'), 'a' * 64),
+                                          run=run, workspace=scratch)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual(1, len(run.calls))

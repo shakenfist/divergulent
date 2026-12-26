@@ -249,6 +249,14 @@ phase 3 "detect and report this case, not paper over it".
 reproducing it is the proof (decision and done-criterion both). Not files, not
 hunks, not bytes.
 
+Two parts of the rule the plan left unstated and step 3c had to establish,
+both pinned by tests and recorded here because the table cannot be reproduced
+without them: an **empty** line counts on neither side, but a line of only
+whitespace counts on both, which is what `diff` reports and what the original
+`diff -ruN` measurement counted; and `.pc/`, the unpacker's own state
+directory, is excluded alongside `debian/` — both at the top of the tree only,
+so an upstream `contrib/debian/` still counts.
+
 **8. One orig per distinct checksum per package.** anacron's single frozen
 2000 tarball is reused by all ten captured uploads, so fetching it per upload
 would waste a third of the budget. Decision 6 already reads the checksums, so
@@ -272,10 +280,13 @@ ledgers. What lands in the repository is the summary: counts in this plan's
 execution notes, and a findings document if the distribution is worth
 publishing.
 
-**10. No new Python dependency, and the system dependency is named.**
+**10. No new Python dependency, and the system dependencies are named.**
 `python-debian` parses the `.dsc`, `tarfile`/`lzma` are stdlib, and
 `dpkg-source` comes from `dpkg-dev`, which the CI runner already has as a
-Debian 13 image and which the apt path already assumes. `AGENTS.md`'s
+Debian 13 image and which the apt path already assumes. Step 3c added a second
+system tool, `diff` from `diffutils`, which is Essential in Debian and so
+present wherever `dpkg-source` is; Python's own `difflib` does not produce a
+minimal edit script and disagreed with the recorded measurement. `AGENTS.md`'s
 minimal-dependency rule is about Python packages and is not breached.
 
 **11. Nothing a client fetches changes.** No bundle field, no schema bump,
@@ -397,6 +408,23 @@ Each item is falsifiable and the management session runs it.
   adapter had pushed that guard up to its callers instead. Fixed at the root
   with a test, because a crawl of tens of thousands of files cannot have one
   failure mode arrive by a different route than the rest.
+
+- **The published table's two-line discrepancy, run down in review.** Step 3c
+  reported reproducing the table exactly. An independent reconstruction by the
+  capture's own recorded method -- extract the orig, apply `debian-changes`
+  with `patch`, `diff -ruN` excluding `debian/` -- gave 1,502/184 on the first
+  pair and 181/1,221 on the last, two short in one direction on each. The two
+  reconstructions turned out to be byte-identical, so the difference was in the
+  counting: `runjob.c` removes two whitespace-only lines, which `diff` reports
+  as changed lines and the original measurement counted. The rule that
+  reproduces the table is therefore *empty* lines excluded, whitespace-only
+  lines counted, and it falls out of the `%l` line format rather than having
+  been tuned to the target. The code said "non-blank" where it meant "empty";
+  corrected, and decision 7 now states the rule.
+- All nine pairs were re-run from the committed fixtures in the management
+  session and reproduce the table exactly. The `debian/` exclusion mutant was
+  reproduced on a copy of the tree and is killed by two named tests, one of
+  them the captured-pair test.
 
 - Step 3a added `setuptools` and `setuptools_scm` to the `test` extra, which
   its row did not ask for: the sdist test imports both, and `setuptools_scm`'s
