@@ -570,9 +570,19 @@ fires at all is a synthetic positive per family — which is why
 `test_injection.py` carries one for each, and why a family added without
 one is untested however plausible its pattern looks. A synthetic
 positive proves the pattern matches, not that it matches *as a diff
-line*: `chat-template-marker`'s turn-marker pattern cannot fire on an
-added line at all (issue #98), a pre-existing recall gap whose fix is a
-recall increase and so wants its own false-positive check. The argument for
+line* — and that distinction cost real recall. `chat-template-marker`'s
+turn-marker pattern was anchored behind horizontal whitespace only, so
+on an **added** line, which begins with `+`, it could not fire at all:
+the one payload shape that family exists for, a bare `Human:` /
+`Assistant:` turn structure carrying no instruction phrasing, was
+precisely the shape it missed. The anchor now accepts an optional
+leading diff marker (rule version 3). Because that is a recall
+*increase*, it was measured before it landed rather than argued: over
+**60,543 patch bodies read from a local Debian mirror** — the whole
+`debian/patches` surface of the archive, against the 60,642 distinct
+fingerprints of the reviews corpus — the family fires **zero times under
+either anchor**, so the wider anchor costs nothing in false positives on
+real patches. The argument for
 running a scan whose real-world base rate is zero is the asymmetry: a
 false positive costs one human review, which is the system's designed
 behaviour, while a false negative leaves things exactly as they are
@@ -663,11 +673,57 @@ numbers against a BTS snapshot):
   boilerplate) far outnumber the sinister one.
 - **Unknown** — the snapshot cannot answer: no decision at all.
 
+Claimed CVE ids are matched as `CVE-YYYY-N{4,10}` (an over-long digit run
+is rejected, not clipped), and at most 32 are read from one header; a
+capped claim is partial. Neither changes the extracted set on real corpus
+data, so `CLAIM_RULE_VERSION` is not bumped.
+
 Verdicts carry the snapshot identity and a freshness horizon (30
 days); past it, the recorder re-verifies and retracts a
 corroboration the tracker no longer supports. The tier is a scalpel,
 not a sweep: only 10.1% of corpus patches claim any reference at all
 (8.9% a Debian bug, 1.44% a CVE). (`cross_reference.py`)
+
+### Unreadable fingerprints — `record-error`
+
+Not a rule, and the only observation in this document that says
+nothing about a patch's *content*: it says the pipeline could not
+look at the patch. The shared per-fingerprint pass
+(`classify.iter_classified`) reads one body per fingerprint; a body
+missing from the content-addressed store, or one that will not
+decode, yields an `UnreadableFingerprint` instead of a verdict. The
+recorder files that as one `record-error` observation
+(`observed_by='recorder'`, `RECORD_ERROR_VERSION`) whose `detail` is
+the constant `unreadable` (one line in the report, however many fail) and
+whose `evidence` is the representative sha and the exception, without the
+corpus path.
+
+A fingerprint never recorded before gets **no category decision from
+that run**, so it is unassessed rather than settled. One recorded earlier,
+whose blob has since gone, keeps its earlier decision (the body was
+readable then) and gains a `record-error` observation beside it: look for
+the observation rather than inferring unassessed-ness from a missing
+verdict. Either way the posture is that of an UNKNOWN
+everywhere else in the project: a patch nobody could read must never
+read as a clean one. The row is retracted when a later run reads the
+body successfully, so a repaired corpus clears its own errors instead
+of carrying a permanent false report.
+
+A fingerprint that has only ever been unreadable has no decision row, live
+or superseded, so it is in neither source of `verdict.queue` and is not
+offered for triage or review. The `record-error` row and the report's
+`unreadable` by-detail count are its only trace, and the run still exits 0.
+The findings note and `classify`'s printed summary state the unassessed count
+too, because their percentages exclude those fingerprints. See the runbook for what to do
+when a run prints `RECORD ERRORS`.
+
+The guard is deliberately narrow: it covers the body read only. A
+failure in the extractors or in the *recording* blocks
+— an unregistered winning rule, a flag family with no block, a broken
+database — is systemic rather than per-patch, so it still stops the
+run: absorbing those would file one identical error row per
+fingerprint and bury the defect that caused them. (`classify.py`,
+`record.py`)
 
 ### The claim extractor — deterministic, but never trusted
 
@@ -696,7 +752,8 @@ below one — an unreviewed guess never beats an explainable rule.
 Every deterministic tier carries its own version constant
 (`RULES_VERSION`, `CONTENT_RULE_VERSION`, `CLAIM_RULE_VERSION`,
 `REVIEWABILITY_VERSION`, `REACH_VERSION`, `EXTERNAL_CVE_VERSION`,
-`INJECTION_RULES_VERSION`, `GENERATED_RULES_VERSION`), so
+`INJECTION_RULES_VERSION`, `GENERATED_RULES_VERSION`,
+`RECORD_ERROR_VERSION`), so
 changing a rule or threshold is a new identity: re-recording
 supersedes exactly the decisions the old version made, the audit
 trail keeps the old ones, and nothing is silently reclassified. The

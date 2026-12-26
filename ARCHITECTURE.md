@@ -183,6 +183,13 @@ never leaves the machine.
     (`decision_rank`), then recency, confidence, and id; plus the
     substantive residue queue. Never stored, so it cannot drift, and
     retiring a rule re-queues exactly its fingerprints.
+  - `usage.py` — the per-call token-usage record, in a leaf module so
+    `risk.py` can name it without putting the LLM tier on the client's
+    import path (`classification_bundle` reaches `risk.py`).
+  - `terminal.py` — renders control characters visible before patch text
+    reaches a reviewer's terminal, and states the default `$PAGER`.
+  - `fetch.py` — bounded, scheme-restricted downloads for the three
+    pinned snapshots, with a separate decompression ceiling.
   - `triage.py` / `triage_record.py` / `triage_driver.py` — the
     claim-blind LLM draft + adversarial verification over a
     `call(system, user, *, model) -> CallResult` boundary. The default

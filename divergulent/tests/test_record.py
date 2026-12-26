@@ -29,6 +29,7 @@ from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import popcon as popcon_mod
 from divergulent.classify import reach as reach_mod
 from divergulent.classify import record
+from divergulent.classify import reviewability as reviewability_mod
 from divergulent.classify import rules as rules_mod
 from divergulent.classify import triage as triage_mod
 from divergulent.classify.corpus import body_sha256
@@ -789,3 +790,151 @@ class RepeatedFlagTestCase(testtools.TestCase):
         self.assertEqual(0, second.observations_superseded)
         self.assertEqual(1, second.observations_skipped)
         self.assertEqual(1, len(self._live_scan_rows(conn, REPEATED_TROJAN)))
+
+
+class RecordErrorTestCase(testtools.TestCase):
+    """One unreadable body costs its own fingerprint, not the whole run."""
+
+    def _corpus(self, missing=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        index_path = _build_synthetic_corpus(tmp.name)
+        if missing is not None:
+            sha = body_sha256(missing)
+            os.unlink(os.path.join(tmp.name, 'bodies', sha[:2], sha))
+        return tmp.name, index_path
+
+    def _ledger(self, corpus_dir):
+        conn = ledger_mod.create_ledger(os.path.join(corpus_dir, 'ledger.sqlite'))
+        self.addCleanup(conn.close)
+        return conn
+
+    def _error_rows(self, conn, text):
+        return [row for row in ledger_mod.observations_for(conn, _fp(text))
+                if row['kind'] == record.RECORD_ERROR_KIND]
+
+    def _restore(self, corpus_dir, text):
+        sha = body_sha256(text)
+        directory = os.path.join(corpus_dir, 'bodies', sha[:2])
+        os.makedirs(directory, exist_ok=True)
+        with open(os.path.join(directory, sha), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+
+    def test_the_run_completes_and_records_the_rest(self):
+        corpus_dir, index_path = self._corpus(missing=DOC_ONLY)
+        conn = self._ledger(corpus_dir)
+        stats = record.record_to_ledger(conn, corpus_dir, index_path, now=WHEN)
+
+        # Every fingerprint is accounted for: three decided, one errored.
+        self.assertEqual(4, stats.fingerprints)
+        self.assertEqual(1, stats.record_errors)
+        self.assertEqual(3, stats.decisions_appended)
+        live = {row['fingerprint'] for row in ledger_mod.live_decisions(conn)}
+        self.assertEqual(3, len(live))
+        # The unreadable fingerprint carries NO category decision: an unread
+        # patch must never be settled, least of all as benign.
+        self.assertNotIn(_fp(DOC_ONLY), live)
+
+    def test_the_failure_is_visible_in_the_ledger(self):
+        corpus_dir, index_path = self._corpus(missing=DOC_ONLY)
+        conn = self._ledger(corpus_dir)
+        record.record_to_ledger(conn, corpus_dir, index_path, now=WHEN)
+
+        rows = self._error_rows(conn, DOC_ONLY)
+        self.assertEqual(1, len(rows))
+        self.assertEqual(record.RECORD_ERROR_OBSERVED_BY, rows[0]['observed_by'])
+        self.assertEqual(record.RECORD_ERROR_VERSION, rows[0]['rule_version'])
+        self.assertEqual(WHEN, rows[0]['observed_at'])
+        self.assertIsNone(rows[0]['superseded_at'])
+        # detail is constant (one report line); the evidence names the blob and the
+        # failure, without the corpus path.
+        self.assertEqual('unreadable', rows[0]['detail'])
+        self.assertIn(body_sha256(DOC_ONLY), rows[0]['evidence'])
+        self.assertIn('FileNotFoundError', rows[0]['evidence'])
+        self.assertNotIn(corpus_dir, rows[0]['evidence'])
+
+    def test_a_second_run_over_the_same_gap_appends_nothing(self):
+        corpus_dir, index_path = self._corpus(missing=DOC_ONLY)
+        conn = self._ledger(corpus_dir)
+        record.record_to_ledger(conn, corpus_dir, index_path, now=WHEN)
+        second = record.record_to_ledger(conn, corpus_dir, index_path, now=LATER)
+
+        self.assertEqual(1, second.record_errors)
+        self.assertEqual(0, second.decisions_appended)
+        # Idempotent like every other block: still exactly one live error row.
+        self.assertEqual(1, len(self._error_rows(conn, DOC_ONLY)))
+
+    def test_a_restored_blob_retracts_the_error_and_decides(self):
+        corpus_dir, index_path = self._corpus(missing=DOC_ONLY)
+        conn = self._ledger(corpus_dir)
+        record.record_to_ledger(conn, corpus_dir, index_path, now=WHEN)
+        self._restore(corpus_dir, DOC_ONLY)
+        second = record.record_to_ledger(conn, corpus_dir, index_path, now=LATER)
+
+        self.assertEqual(0, second.record_errors)
+        self.assertEqual(1, second.record_errors_healed)
+        # The row is superseded, never deleted -- the ledger stays an audit trail.
+        rows = self._error_rows(conn, DOC_ONLY)
+        self.assertEqual(1, len(rows))
+        self.assertEqual(LATER, rows[0]['superseded_at'])
+        # And the fingerprint is now decided like any other.
+        live = {row['fingerprint']: row for row in ledger_mod.live_decisions(conn)}
+        self.assertEqual('documentation', live[_fp(DOC_ONLY)]['category'])
+
+    def test_a_whole_corpus_records_no_errors(self):
+        corpus_dir, index_path = self._corpus()
+        conn = self._ledger(corpus_dir)
+        stats = record.record_to_ledger(conn, corpus_dir, index_path, now=WHEN)
+        self.assertEqual(0, stats.record_errors)
+        self.assertEqual(0, stats.record_errors_healed)
+        self.assertEqual([], self._error_rows(conn, DOC_ONLY))
+
+    def test_a_systemic_failure_still_stops_the_run(self):
+        """Only per-patch failures are absorbed; a broken rule registry is not.
+
+        Swallowing these too would file one identical error row per fingerprint
+        and bury the defect that caused them, so an unregistered winning rule
+        must still raise.
+        """
+        corpus_dir, index_path = self._corpus()
+        conn = self._ledger(corpus_dir)
+        self.assertRaises(
+            KeyError,
+            record.record_to_ledger, conn, corpus_dir, index_path, now=WHEN,
+            registry=[])
+
+    def test_a_late_failure_keeps_the_committed_prefix(self):
+        """The point of checkpointing: work done before the failure survives.
+
+        The recorder used to hold ~60k fingerprints in one transaction, so any
+        exception rolled the whole run back and the deterministic retry lost it
+        again. Here the run is forced to fail after the first checkpoint and the
+        committed prefix is read back on a SEPARATE connection.
+        """
+        corpus_dir, index_path = self._corpus()
+        path = os.path.join(corpus_dir, 'ledger.sqlite')
+        conn = ledger_mod.create_ledger(path)
+
+        # Checkpoint after every fingerprint, then fail on the third.
+        self.patch(record, 'COMMIT_EVERY', 1)
+        real_classify = reviewability_mod.classify
+        calls = []
+
+        def exploding(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 3:
+                raise RuntimeError('boom')
+            return real_classify(*args, **kwargs)
+
+        self.patch(reviewability_mod, 'classify', exploding)
+        self.assertRaises(
+            RuntimeError,
+            record.record_to_ledger, conn, corpus_dir, index_path, now=WHEN)
+        conn.close()
+
+        other = sqlite3.connect(path)
+        self.addCleanup(other.close)
+        (decisions,) = other.execute('SELECT COUNT(*) FROM decision').fetchone()
+        # Two fingerprints were checkpointed before the third blew up; without
+        # the checkpoint this was zero and the retry started from nothing.
+        self.assertEqual(2, decisions)

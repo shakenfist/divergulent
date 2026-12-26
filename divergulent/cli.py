@@ -855,12 +855,13 @@ def _atomic_write_bytes(path, data):
         raise
 
 
-def _verify_bundle(data, signature, loaded, args):
-    '''Run signature and spot-check verification, printing notices.
+def _verify_bundle_signature(data, signature, args):
+    '''The signature half of bundle verification, over the RAW downloaded bytes.
 
-    Returns True if the bundle may be trusted. A missing or unverifiable
-    signature is fatal only under --require-signature; a spot-check mismatch is
-    always fatal. --insecure skips everything (with a loud notice).
+    Separate from the spot-check half because the spot-check needs the parsed
+    bundle and this does not: a caller runs this FIRST, so an unsigned or
+    wrongly-signed gzip is refused before anything decompresses it. A missing or
+    unverifiable signature is fatal only under --require-signature.
     '''
     if args.insecure:
         print('divergulent: --insecure: skipping signature and spot-check verification.', file=sys.stderr)
@@ -885,6 +886,19 @@ def _verify_bundle(data, signature, loaded, args):
         else:
             print('divergulent: signature verification FAILED: %s' % result.detail, file=sys.stderr)
             ok = False
+
+    return ok
+
+
+def _spot_check_bundle(loaded, args):
+    '''The spot-check half: compare sampled entries against the live origin.
+
+    A mismatch is always fatal. --insecure skips it; the notice is printed by
+    :func:`_verify_bundle_signature`, which every caller runs first.
+    '''
+    ok = True
+    if args.insecure:
+        return True
 
     if args.spot_check > 0:
         sc = verify.spot_check(loaded, DebianPatchesSource(_http_client()), sample=args.spot_check)
@@ -981,13 +995,20 @@ def _cache_pull_command(args):
             args, bundle.stored_path(default_cache_dir(), release),
             lambda: _usable_cache(release))
 
+    # Signature first, over the bytes as downloaded: _validate_bundle gzip
+    # decompresses, and a bundle that fails its signature should never have been
+    # expanded, --require-signature or not.
+    signature = http.get_bytes(url + verify.SIGNATURE_SUFFIX)
+    if not _verify_bundle_signature(data, signature, args):
+        print('divergulent: verification failed; not stored.', file=sys.stderr)
+        return 1
+
     loaded = _validate_bundle(data, release)
     if loaded is None:
         print('divergulent: not stored.', file=sys.stderr)
         return 1
 
-    signature = http.get_bytes(url + verify.SIGNATURE_SUFFIX)
-    if not _verify_bundle(data, signature, loaded, args):
+    if not _spot_check_bundle(loaded, args):
         print('divergulent: verification failed; not stored.', file=sys.stderr)
         return 1
 
@@ -1018,17 +1039,23 @@ def _cache_verify_command(args):
     with open(path, 'rb') as handle:
         data = handle.read()
 
-    loaded = _validate_bundle(data, release)
-    if loaded is None:
-        return 1
-
     signature_path = Path(str(path) + verify.SIGNATURE_SUFFIX)
     signature = None
     if signature_path.exists():
         with open(signature_path, 'rb') as handle:
             signature = handle.read()
 
-    if _verify_bundle(data, signature, loaded, args):
+    # Same order as `cache pull`: the signature is checked over the stored bytes
+    # before they are decompressed.
+    if not _verify_bundle_signature(data, signature, args):
+        print('divergulent: %s failed verification.' % path, file=sys.stderr)
+        return 1
+
+    loaded = _validate_bundle(data, release)
+    if loaded is None:
+        return 1
+
+    if _spot_check_bundle(loaded, args):
         print('divergulent: %s verified.' % path, file=sys.stderr)
         return 0
     print('divergulent: %s failed verification.' % path, file=sys.stderr)
@@ -1095,18 +1122,19 @@ def _cache_pull_classification_command(args):
             args, classification_bundle.stored_path(default_cache_dir(), release),
             lambda: _usable_classification(release, on_reject='cannot keep it'))
 
-    loaded = _validate_classification(data)
-    if loaded is None:
-        print('divergulent: not stored.', file=sys.stderr)
-        return 1
-
     # The classification bundle is signed exactly like the divergence cache, but by
     # its own workflow identity; a spot-check does not apply (there is no live
-    # oracle for a verdict), so we verify the signature only.
+    # oracle for a verdict), so we verify the signature only -- and before
+    # _validate_classification, which gzip decompresses.
     signature = http.get_bytes(url + verify.SIGNATURE_SUFFIX)
     if not _verify_signature_only(data, signature, args,
                                   identities=verify.CLASSIFICATION_SIGNER_IDENTITIES):
         print('divergulent: verification failed; not stored.', file=sys.stderr)
+        return 1
+
+    loaded = _validate_classification(data)
+    if loaded is None:
+        print('divergulent: not stored.', file=sys.stderr)
         return 1
 
     path = classification_bundle.stored_path(default_cache_dir(), release)
@@ -1123,7 +1151,7 @@ def _cache_pull_classification_command(args):
 def _verify_signature_only(data, signature, args, *, identities):
     '''Signature-only verification for a bundle with no live spot-check oracle.
 
-    Mirrors _verify_bundle's signature half: --insecure skips; a missing or
+    Mirrors _verify_bundle_signature: --insecure skips; a missing or
     unverifiable signature is fatal only under --require-signature; a positive
     verification failure is always fatal.
     '''

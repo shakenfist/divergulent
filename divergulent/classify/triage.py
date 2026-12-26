@@ -52,6 +52,10 @@ from dataclasses import dataclass
 
 from divergulent.classify import fingerprint as fp
 from divergulent.classify import generated as generated_mod
+# Re-exported: Usage lives in a leaf module so risk.py can name it without
+# dragging this module (and its subprocess backend) onto the client's import
+# path, but triage.Usage is how everything else refers to it.
+from divergulent.classify.usage import Usage  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Versioned constants -- the ledger keys on (model, prompt_version) to detect
@@ -94,35 +98,6 @@ _JSON_OBJECT_RE = re.compile(r'\{.*?\}', re.DOTALL)
 # ---------------------------------------------------------------------------
 # The model-call boundary: usage + result
 # ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class Usage:
-    """Normalised per-call token usage (and cost when a backend reports it).
-
-    Mirrors the Anthropic usage block so cache behaviour is visible: the
-    ``cache_read_tokens`` (billed at ~0.1x) versus ``cache_creation_tokens`` split
-    is the signal that the cached rubric prefix is landing.  A backend fills what
-    it can; a fake or a text-only backend reports zeros.  ``cost_usd`` is the
-    backend's own figure (``claude -p`` reports one) or ``None`` when unknown --
-    the run report derives an at-rates estimate when it is ``None``.
-    """
-
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_creation_tokens: int = 0
-    cache_read_tokens: int = 0
-    cost_usd: float | None = None
-
-    def __add__(self, other: 'Usage') -> 'Usage':
-        cost = None if self.cost_usd is None and other.cost_usd is None else \
-            (self.cost_usd or 0.0) + (other.cost_usd or 0.0)
-        return Usage(
-            input_tokens=self.input_tokens + other.input_tokens,
-            output_tokens=self.output_tokens + other.output_tokens,
-            cache_creation_tokens=self.cache_creation_tokens + other.cache_creation_tokens,
-            cache_read_tokens=self.cache_read_tokens + other.cache_read_tokens,
-            cost_usd=cost)
-
 
 @dataclass(frozen=True)
 class CallResult:

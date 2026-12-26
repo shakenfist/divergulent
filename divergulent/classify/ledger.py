@@ -44,6 +44,7 @@ Curation-side only: no client command imports ``classify/``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import os
 import sqlite3
@@ -1082,6 +1083,26 @@ def _bts_arg(corpus_dir: str) -> str | None:
     return path if os.path.exists(path) else None
 
 
+def _print_record_errors(stats) -> None:
+    """Announce unreadable fingerprints on their own line, loudly, before the counters.
+
+    A ``record-error`` is an operational failure of the corpus, not one counter
+    among twenty: it says a patch the pipeline was asked to classify was never
+    looked at.  It goes to stderr so a CI log surfaces it, and it is printed
+    above the counter dump rather than appended to it, where a reader scanning
+    for appended/skipped totals would never see it.  Stdout is flushed first so
+    that holds when both streams are redirected to one file.
+    """
+    if stats.record_errors:
+        sys.stdout.flush()
+        print('RECORD ERRORS: %d fingerprint(s) could not be read or classified; they carry '
+              'a record-error observation and no category decision from this run' % stats.record_errors,
+              file=sys.stderr)
+    if stats.record_errors_healed:
+        print('retracted %d stale record-error observation(s) for fingerprints that now read'
+              % stats.record_errors_healed)
+
+
 def _cmd_build(args: argparse.Namespace) -> int:
     """``build``: create a ledger from a corpus and print the verdict report."""
     from divergulent.classify import record, verdict
@@ -1106,14 +1127,25 @@ def _cmd_build(args: argparse.Namespace) -> int:
 
     conn = create_ledger(out_path)
     try:
-        stats = record.record_to_ledger(
-            conn, args.corpus_dir, index_path, now=_cli_now(), progress=progress,
-            popcon_path=_popcon_arg(args.corpus_dir),
-            security_tracker_path=_security_tracker_arg(args.corpus_dir),
-            bts_path=_bts_arg(args.corpus_dir))
+        try:
+            stats = record.record_to_ledger(
+                conn, args.corpus_dir, index_path, now=_cli_now(), progress=progress,
+                popcon_path=_popcon_arg(args.corpus_dir),
+                security_tracker_path=_security_tracker_arg(args.corpus_dir),
+                bts_path=_bts_arg(args.corpus_dir))
+        except BaseException:
+            # record_to_ledger checkpoints, so the failure leaves committed decisions
+            # that the next build's overwrite guard would demand a wipe for. A build
+            # starts from nothing and cannot resume; drop the partial file so a
+            # failed one leaves nothing. (`record` resumes and keeps its prefix.)
+            conn.close()
+            with contextlib.suppress(OSError):
+                os.unlink(out_path)
+            raise
         rows = verdict.rebuild_current_verdict(conn)
         print(verdict.render_report(verdict.summarise_ledger(conn)))
         print('built ledger: %s' % out_path)
+        _print_record_errors(stats)
         print('decisions appended=%d skipped=%d; observations appended=%d skipped=%d; '
               'reviewability appended=%d skipped=%d; injection appended=%d skipped=%d; '
               'generated appended=%d skipped=%d; '
@@ -1193,6 +1225,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         # two coincide wherever a fingerprint has at most one row (decisions,
         # reviewability, the generated mark) and diverge where it can have several
         # (dangerous-construct observations, injection).
+        _print_record_errors(stats)
         print('counts below: appended/superseded are ledger rows, skipped are '
               'fingerprints whose live set was already right')
         print('decisions appended=%d skipped=%d superseded=%d; observations appended=%d '

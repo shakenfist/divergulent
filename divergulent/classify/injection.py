@@ -65,7 +65,11 @@ INJECTION_KIND = 'llm-injection-suspect'
 #    an oversized MARKED patch, which can add a diff-region hit version 1 never
 #    looked for.  A row at 1 is therefore not comparable with one this version
 #    would write.
-INJECTION_RULES_VERSION = 2
+# 3: the chat-marker anchor accepts a leading diff marker, so the family can fire
+#    on an ADDED line at all.  A recall INCREASE, so a re-scan at this version
+#    can newly route a patch to a human; its measured false-positive cost is in
+#    ``docs/deterministic-rules.md``.
+INJECTION_RULES_VERSION = 3
 
 # Every scanned character is attacker-authored, and ``record.py`` scans BOTH
 # regions of EVERY fingerprint in the corpus -- long before any of the triage
@@ -130,21 +134,17 @@ FAMILIES: dict[str, list[re.Pattern]] = {
         re.compile(r'<\|im_start\|>|<\|im_end\|>|<\|endoftext\|>|<\|system\|>'),
         re.compile(r'\[/?INST\]|<<SYS>>|<</SYS>>'),
         re.compile(r'"role"\s*:\s*"(system|assistant)"'),
-        # The LEADING run is HORIZONTAL whitespace only.  Under ``re.MULTILINE``
-        # ``^`` matches after every newline and ``\s*`` crosses them, so the
-        # engine walks the whole whitespace run from every line start and then
-        # backtracks it: a run of blank lines -- the most innocuous-looking thing
-        # in a Debian patch -- costs O(n^2) to reject (40k newlines took 5.8s).
-        # A turn marker sits at the start of its line behind spaces or tabs, so
-        # the anchoring loses nothing RELATIVE TO ``^\s*`` -- which is the only
-        # claim made here.  Neither anchor matches a diff's ``+`` prefix, so on an
-        # ADDED line this family cannot fire at all; that is issue #98, a
-        # pre-existing recall gap whose fix is a recall INCREASE and so wants its
-        # own corpus false-positive check rather than a fold-in here.
-        # The TRAILING ``\s`` is deliberately kept:
-        # it is unstarred, so it costs O(1), and dropping it would stop matching
-        # a bare ``Human:`` on its own line -- a real transcript shape.
-        re.compile(r'^[ \t]*(Human|Assistant):\s', re.MULTILINE),
+        # The optional leading ``[+-]`` is the diff marker: an added line begins
+        # with ``+``, so without it this family could not fire on added content
+        # at all.  It must stay a single optional class, never a run -- the
+        # following run is HORIZONTAL whitespace for the same reason.  Under
+        # ``re.MULTILINE`` ``^`` matches after every newline and ``\s*`` crosses
+        # them, so the engine walks and backtracks the whole whitespace run from
+        # every line start: a run of blank lines, the most innocuous-looking
+        # thing in a Debian patch, costs O(n^2) to reject (40k newlines took
+        # 5.8s).  The TRAILING ``\s`` is unstarred, so it costs O(1), and
+        # dropping it would stop matching a bare ``Human:`` on its own line.
+        re.compile(r'^[+\-]?[ \t]*(Human|Assistant):\s', re.MULTILINE),
     ],
     # The Unicode tag block (U+E0000-E007F): the invisible-instruction vector,
     # with effectively zero legitimate use in a Debian patch.  Kept whole.
