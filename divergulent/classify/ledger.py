@@ -842,25 +842,39 @@ def reprioritise_review_item(conn: sqlite3.Connection, *, item_id: int, priority
 
 def resolve_settled_review_items(conn: sqlite3.Connection, *, now: str,
                                  commit: bool = True) -> int:
-    """Dequeue pending review items whose fingerprint is now DETERMINISTICALLY settled.
+    """Dequeue pending review items whose fingerprint is now settled.
 
-    When a deterministic rule (re)classifies a fingerprint to a settled category
-    -- e.g. ``ledger record`` applying ``test-only`` -> ``test`` -- a human no
-    longer needs to review it, but its pending ``review_queue`` item (enqueued
-    earlier when the LLM tier routed it to needs-human) would otherwise still be
-    pulled, wasting review effort on an already-settled patch.  This marks such
-    items reviewed (``reviewed_at = now``, the dequeue mechanism) when the
-    fingerprint's current winning verdict is a ``heuristic`` decision with a
-    non-``unknown`` category -- i.e. a real rule settled it, not the
-    ``substantive`` residue rule.  It reads the ``current_verdict`` cache, so the
-    caller must rebuild that first.  Returns the count cleared; ``now`` is
-    caller-supplied.
+    A pending ``review_queue`` item exists because the LLM tier once routed the
+    fingerprint to needs-human.  When something later settles that fingerprint, a
+    human no longer needs to look at it, but the stale item would still be pulled,
+    spending the scarcest resource in the pipeline on an answered question.  This
+    marks such items reviewed (``reviewed_at = now``, the dequeue mechanism) when
+    the fingerprint's current winning verdict is settled, which means any of:
+
+      * a ``heuristic`` decision with a non-``unknown`` category -- a real rule
+        settled it (``test-only`` -> ``test``), not the ``substantive`` residue
+        rule, which is exactly the ``unknown`` this excludes;
+      * a ``verified`` ``llm`` decision -- the adversarial pass confirmed the
+        draft, which is the same standard the publish path applies;
+      * a ``human`` decision -- authoritative by definition, and a belt-and-braces
+        guard for an item whose review did not clear its own row.
+
+    Restricting this to ``heuristic`` was a bug: a later verified LLM verdict left
+    its own earlier item pending forever, and those accumulated to a fifth of the
+    queue.  ``verified`` is read from the winning ``decision`` row rather than
+    inferred from ``kind``, so an unverified draft can never dequeue anything even
+    if it somehow wins (``decision_rank`` ranks it below ``heuristic``).  Reads the
+    ``current_verdict`` cache, so the caller must rebuild that first.  Returns the
+    count cleared; ``now`` is caller-supplied.
     """
     cursor = conn.execute(
         'UPDATE review_queue SET reviewed_at = ? '
         'WHERE reviewed_at IS NULL AND fingerprint IN ('
-        "  SELECT fingerprint FROM current_verdict "
-        "  WHERE kind = 'heuristic' AND category != 'unknown')",
+        '  SELECT cv.fingerprint FROM current_verdict cv '
+        '  JOIN decision d ON d.id = cv.decision_id '
+        "  WHERE (cv.kind = 'heuristic' AND cv.category != 'unknown') "
+        "     OR (cv.kind = 'llm' AND d.verified) "
+        "     OR cv.kind = 'human')",
         (now,))
     if commit:
         conn.commit()
