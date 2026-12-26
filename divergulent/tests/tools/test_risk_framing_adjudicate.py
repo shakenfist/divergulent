@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import tempfile
 from unittest import mock
 
@@ -146,21 +147,10 @@ class AdjudicateTestCase(testtools.TestCase):
             self.conn, fingerprint=fingerprint, kind=kind, detail=detail, evidence=evidence,
             observed_by=observed_by, rule_version=1, observed_at=_WHEN)
 
-    def _run(self, answers, *extra):
+    def _run(self, answers, *extra, status=0, frame=None, output=None):
+        """One CLI run, asserting its exit status (0 unless a refusal is expected)."""
         session = _Session(answers)
-        argv = [self.corpus_dir, '--frame', self.frame_path, '--output', self.output,
-                '--adjudicator', 'reader'] + list(extra)
-        with mock.patch('builtins.input', session.answer), \
-                contextlib.redirect_stdout(session.stdout), \
-                contextlib.redirect_stderr(session.stderr):
-            session.status = adjudicate.main(argv)
-        self.assertEqual(0, session.status, session.stderr.getvalue())
-        return session
-
-    def _run_expecting(self, status, answers, *extra):
-        """A run whose exit status is not 0, so the refusal paths can be asserted on."""
-        session = _Session(answers)
-        argv = [self.corpus_dir, '--frame', self.frame_path, '--output', self.output,
+        argv = [self.corpus_dir, '--frame', frame or self.frame_path, '--output', output or self.output,
                 '--adjudicator', 'reader'] + list(extra)
         with mock.patch('builtins.input', session.answer), \
                 contextlib.redirect_stdout(session.stdout), \
@@ -168,6 +158,54 @@ class AdjudicateTestCase(testtools.TestCase):
             session.status = adjudicate.main(argv)
         self.assertEqual(status, session.status, session.stderr.getvalue())
         return session
+
+    def _run_expecting(self, status, answers, *extra, **kwargs):
+        """A run whose exit status is not 0, so the refusal paths can be asserted on."""
+        return self._run(answers, *extra, status=status, **kwargs)
+
+    def test_output_may_not_be_the_frame_file(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        with open(self.frame_path, 'rb') as handle:
+            before = handle.read()
+
+        session = self._run_expecting(2, [], output=self.frame_path)
+
+        self.assertIn('error:', session.stderr.getvalue())
+        with open(self.frame_path, 'rb') as handle:
+            self.assertEqual(before, handle.read())
+
+    def test_a_file_that_is_not_a_label_file_is_refused_as_output(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        other = self.frame_path + '.copy'
+        shutil.copy(self.frame_path, other)
+
+        session = self._run_expecting(2, [], output=other)
+
+        self.assertIn('not a label file', session.stderr.getvalue())
+
+    def test_refusals_exit_2_without_writing_labels(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        missing = os.path.join(os.path.dirname(self.frame_path), 'absent.json')
+        malformed = os.path.join(os.path.dirname(self.frame_path), 'empty.json')
+        with open(malformed, 'w', encoding='utf-8') as handle:
+            json.dump({'members': []}, handle)
+
+        for extra, kwargs in (
+                (('--readjudicate', 'nope'), {}),
+                ((), {'frame': missing}),
+                ((), {'frame': malformed})):
+            session = self._run_expecting(2, [], *extra, **kwargs)
+            self.assertIn('error:', session.stderr.getvalue())
+            self.assertFalse(os.path.exists(self.output))
+
+    def test_a_blank_adjudicator_is_refused(self):
+        self._write_frame({'fp1': 'diff --git a/x b/x\n+one\n'})
+        session = _Session([])
+        argv = [self.corpus_dir, '--frame', self.frame_path, '--output', self.output, '--adjudicator', ' ']
+        with contextlib.redirect_stderr(session.stderr):
+            status = adjudicate.main(argv)
+        self.assertEqual(2, status)
+        self.assertFalse(os.path.exists(self.output))
 
     def _labels(self):
         with open(self.output, encoding='utf-8') as handle:

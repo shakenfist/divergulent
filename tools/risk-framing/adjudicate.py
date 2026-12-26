@@ -6,9 +6,11 @@ through the security-risk gate's own pipeline, asks two questions, and appends t
 ``--output``. The label set it builds is the measuring stick for the gate, so the gate's answer
 must not reach the person holding the stick: nothing here reads, prints or imports the gate's
 level, the LLM triage draft or its reasoning, the derived category or verdict, the review queue's
-routing reason, the external provenance detail, or the source package and patch name. The frame's
-members carry a band and a provenance detail because the label file needs them for re-weighting;
-they are copied from the frame to the output and are never rendered.
+routing reason or the external provenance detail. The source package and patch name are never read
+from the ledger or index and never rendered as metadata; the diff body is shown byte for byte as the
+gate sees it, so its ``---``/``+++`` paths may still identify the package. The frame's members carry
+a band and a provenance detail because the label file needs them for re-weighting; they are copied
+from the frame to the output and are never rendered.
 
 The rendered text is built by calling the gate's helpers in the gate's order --
 ``triage.diff_body``, then ``generated.project_residue_first`` for a fingerprint carrying a live
@@ -193,6 +195,8 @@ def load_labels(path: str, frame: dict) -> dict:
         return new_labels(frame)
     with open(path, encoding='utf-8') as handle:
         state = json.load(handle)
+    if not isinstance(state, dict) or 'labels' not in state:
+        raise ValueError('%s is not a label file (no labels); refusing to overwrite it' % path)
     if state.get('pin') != frame.get('pin'):
         raise ValueError('%s was adjudicated against a different frame; labels from two frames '
                          'cannot be pooled, so use a separate output file' % path)
@@ -311,9 +315,9 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
             continue
         try:
             patch_text = measure.read_body(corpus_dir, member['representative_sha256'])
-        except (OSError, UnicodeDecodeError) as exc:
-            # Recorded, not just counted: step 1f re-weights every drawn member, and
-            # 'no body to read' is a different exclusion from 'not yet reached'.
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            # Recorded, not just counted, so re-weighting can tell 'no body to read' from
+            # 'not yet reached'.
             entry['unreadable'] = type(exc).__name__
             save_labels(output, state)
             print('item %d of %d: body unreadable (%s); left undecided'
@@ -325,22 +329,21 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
         shown = gate_diff(patch_text, mark['files'] if mark else None)
 
         # One pass per run: a second reading of the same screen is not independent of the first.
-        for _ in range(min(owed, 1)):
-            print('\n%s' % render_item(shown, position=position, total=len(members), fingerprint=fingerprint))
-            record = ask_item(shown, adjudicator=adjudicator)
-            if record is None:
-                tally['skipped'] += 1
-                break
-            entry['adjudications'].append(record)
-            save_labels(output, state)
-            tally['asked'] += 1
+        print('\n%s' % render_item(shown, position=position, total=len(members), fingerprint=fingerprint))
+        record = ask_item(shown, adjudicator=adjudicator)
+        if record is None:
+            tally['skipped'] += 1
+            continue
+        entry['adjudications'].append(record)
+        save_labels(output, state)
+        tally['asked'] += 1
     return tally
 
 
 def print_tally(tally: dict[str, int], state: dict, frame: dict, output: str) -> None:
     """A counts-only summary of the session."""
     # Counted over the frame's own members: a label left behind by a re-draw is still in the
-    # file (step 1f needs it) but must not be reported against a frame it no longer belongs to.
+    # file, kept for re-analysis, but must not be reported against a frame it no longer belongs to.
     members = [member['fingerprint'] for member in frame['members']]
     decided = sum(1 for fp in members if state['labels'].get(fp, {}).get('adjudications'))
     total = len(members)
@@ -367,11 +370,14 @@ def main(argv=None) -> int:
     if not args.adjudicator.strip():
         print('error: --adjudicator must name someone', file=sys.stderr)
         return 2
+    if os.path.realpath(args.output) == os.path.realpath(args.frame):
+        print('error: --output must not be the --frame file; the frame is the pinned input', file=sys.stderr)
+        return 2
 
     try:
         frame = load_frame(args.frame)
         state = load_labels(args.output, frame)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print('error: %s' % exc, file=sys.stderr)
         return 2
     unknown = sorted(set(args.readjudicate) - {member['fingerprint'] for member in frame['members']})

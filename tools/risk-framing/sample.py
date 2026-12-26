@@ -247,7 +247,11 @@ def main(argv=None) -> int:
             print('error: %s not found' % path, file=sys.stderr)
             return 2
 
-    frame = build_frame(args.corpus_dir, args.per_stratum, args.target, seed=args.seed)
+    try:
+        frame = build_frame(args.corpus_dir, args.per_stratum, args.target, seed=args.seed)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
     print_summary(frame)
 
     with open(args.output, 'w', encoding='utf-8') as handle:

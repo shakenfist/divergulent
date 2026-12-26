@@ -15,6 +15,7 @@ import random
 import sqlite3
 import sys
 import tempfile
+from unittest import mock
 
 import testtools
 
@@ -375,6 +376,17 @@ class SampleCliTestCase(SampleTestCase):
             status, _ = self._main(corpus_dir, '--output', output, '--per-stratum', value)
             self.assertEqual(2, status)
             self.assertFalse(os.path.exists(output))
+
+    def test_a_ledger_refusal_is_an_error_line_not_a_traceback(self):
+        corpus_dir = self._build_corpus()
+        output = os.path.join(corpus_dir, 'frame.json')
+
+        with mock.patch.object(sample, 'build_frame', side_effect=ValueError('unknown provenance')):
+            status, stderr = self._main(corpus_dir, '--output', output, '--per-stratum', '1')
+
+        self.assertEqual(2, status)
+        self.assertIn('error: unknown provenance', stderr)
+        self.assertFalse(os.path.exists(output))
 
     def test_a_negative_target_can_never_reach_the_draw(self):
         corpus_dir = self._build_corpus()
