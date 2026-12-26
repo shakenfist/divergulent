@@ -42,7 +42,8 @@ against:
 ## What the survey found
 
 A sub-agent verified the master plan's phase-1 premises against `develop` at
-`0ac468b`; the management session re-checked the two that change a decision.
+`0ac468b`; the management session re-checked the two that change a decision. Every `risk.py`
+line citation in this plan is as of `0ac468b`, not the branch head.
 **Three of the plan's claims were wrong**, and one of them was wrong in the
 direction that matters.
 

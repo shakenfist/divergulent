@@ -27,6 +27,11 @@ Every database is opened read-only; the only write is ``--output``, rewritten at
 each answer so an interrupted session loses at most the item in hand. No ledger write, no network
 and no model call.
 
+Pooling pilot and full-set labels needs both draws from one snapshot of the ledger: the label file's
+pin includes the ledger mtime and live observation counts, so any gate run in between makes
+``load_labels`` refuse the file. Copy ``corpus/ledger.sqlite`` aside and point both ``sample.py`` runs
+and this tool at that copy.
+
 Run from the repository root with ``PYTHONPATH=.``.
 
 Usage:
@@ -290,6 +295,12 @@ def adjudicate(corpus_dir: str, frame: dict, state: dict, output: str, *, adjudi
     marks = read_marks(os.path.join(corpus_dir, 'ledger.sqlite'))
     members = frame['members']
     tally = dict.fromkeys(('asked', 'skipped', 'unreadable', 'already_done'), 0)
+
+    # Refresh every member's weighting and save before asking anything: a run that asks nothing, or
+    # whose last answer precedes a decided member, must still leave the file describing this draw.
+    for member in members:
+        entry_for(state, member)
+    save_labels(output, state)
 
     for position, member in enumerate(members, start=1):
         fingerprint = member['fingerprint']

@@ -335,6 +335,18 @@ class EnlargedFrameTestCase(AdjudicateTestCase):
         with open(self.output, encoding='utf-8') as handle:
             self.assertEqual(2, json.load(handle)['frame']['sample_size'])
 
+    def test_a_run_that_asks_nothing_still_persists_the_new_weighting(self):
+        # The already-labelled member sorts last, so no answer follows its refresh.
+        bodies = {_BRAVO: _patch('bravo')}
+        self._write_frame(bodies, probability=0.5)
+        self._run(_ANSWERS)
+
+        bodies = {_ALPHA: _patch('alpha'), _BRAVO: bodies[_BRAVO]}
+        self._write_frame(bodies, probability=0.125)
+        self._run(['q'])
+
+        self.assertEqual(0.125, self._labels()[_BRAVO]['inclusion_probability'])
+
 
 class GateInputTestCase(AdjudicateTestCase):
     """A label is only comparable with a score if both were made from the same bytes."""
