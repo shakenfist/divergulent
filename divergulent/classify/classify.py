@@ -39,6 +39,7 @@ import os
 import sqlite3
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from divergulent.classify import content as content_mod
@@ -55,6 +56,11 @@ _BENIGN_CLAIM_CATEGORIES = frozenset({'documentation', 'packaging'})
 # How many sample fingerprints to show per bucket in the printed summary and
 # findings note.
 DEFAULT_SAMPLES = 5
+
+# How many unreadable fingerprints the printed summary names individually before
+# falling back to a count.  A systemic failure (a pruned or half-synced corpus)
+# produces thousands, and a wall of them would bury the measurement above it.
+_UNREADABLE_SHOWN = 10
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +114,12 @@ class ClassifyResult:
     """The full set of per-fingerprint classifications plus the aggregate counts."""
 
     classifications: list[Classification]
+
+    unreadable: list["UnreadableFingerprint"] = field(default_factory=list)
+    """Fingerprints the shared pass could not read or classify.  Kept beside the
+    classifications, not folded into them, so the measurement's denominator is
+    the fingerprints it actually assessed and an unreadable corpus cannot read
+    as a clean smaller one."""
 
     @property
     def total_fingerprints(self) -> int:
@@ -240,8 +252,40 @@ class ClassifiedFingerprint:
     -- the diff is read exactly once per fingerprint, in this one place."""
 
 
-def iter_classified(corpus_dir: str, index_path: str):
-    """Yield one :class:`ClassifiedFingerprint` per distinct fingerprint.
+@dataclass(frozen=True)
+class UnreadableFingerprint:
+    """A fingerprint whose representative body could not be read or classified.
+
+    Carries the same identifying provenance as :class:`ClassifiedFingerprint`
+    and nothing else: there is no claim, profile or verdict to carry, and a
+    consumer that forgets to discriminate the two fails on the missing
+    attribute rather than treating an unread patch as a classified one.
+    """
+
+    fingerprint: str
+    n_occurrences: int
+    n_packages: int
+    representative_sha: str
+    representative_package: str
+    representative_patch_name: str
+
+    error: str
+    """Why the pass could not classify it, as ``'<ExceptionType>: <message>'``."""
+
+
+def _describe_read_failure(exc: Exception) -> str:
+    """Describe a failed body read without the corpus path, which is not corpus content.
+
+    The text becomes ledger evidence and is exported, so it must not vary with
+    where the corpus happens to live.
+    """
+    if isinstance(exc, OSError):
+        return '%s: errno %s' % (type(exc).__name__, exc.errno)
+    return '%s: %s' % (type(exc).__name__, exc)
+
+
+def iter_classified(corpus_dir: str, index_path: str) -> Iterator[ClassifiedFingerprint | UnreadableFingerprint]:
+    """Yield one record per distinct fingerprint; :class:`UnreadableFingerprint` for the failures.
 
     The single shared per-fingerprint pass over the fingerprint index: for each
     distinct fingerprint (sorted for determinism) it reads the representative
@@ -252,17 +296,42 @@ def iter_classified(corpus_dir: str, index_path: str):
     so the diff is read and classified exactly once per fingerprint and in one
     place.  Pure apart from reading the index and the body files (no network, no
     subprocess).
+
+    A fingerprint whose body cannot be read -- a blob missing from
+    the content-addressed store, a body that will not decode -- yields an
+    :class:`UnreadableFingerprint` instead, so one bad patch cannot abort a pass
+    over ~60k of them.  It is yielded rather than skipped because this generator
+    is the only place that knows the failure happened, and each consumer owes it
+    a different honest degradation: the measurement counts it unassessed, the
+    recorder files a visible ``record-error`` row.  Silently dropping it would
+    make an unreadable corpus indistinguishable from a smaller one.
+
+    The guard covers the body read ONLY.  Reading the index and running the
+    extractors still raise: an index that cannot be opened, or an extractor that
+    fails on a body that did read, is systemic, and absorbing it would file one
+    error row per fingerprint and point the operator at the store.
     """
     groups = _read_fingerprint_groups(index_path)
     for fingerprint in sorted(groups):
         group = groups[fingerprint]
         rep_sha = group['rep_sha']
-        body = measure.read_body(corpus_dir, rep_sha)
+        try:
+            body = measure.read_body(corpus_dir, rep_sha)
+        except (OSError, UnicodeDecodeError) as exc:
+            yield UnreadableFingerprint(
+                fingerprint=fingerprint,
+                n_occurrences=group['n_occurrences'],
+                n_packages=len(group['packages']),
+                representative_sha=rep_sha,
+                representative_package=group['rep_package'],
+                representative_patch_name=group['rep_patch_name'],
+                error=_describe_read_failure(exc),
+            )
+            continue
 
         claim = extract_claim(group['rep_patch_name'], body)
         prof = content_mod.profile(body)
         verdict = classify_content(claim, prof, body)
-
         yield ClassifiedFingerprint(
             fingerprint=fingerprint,
             n_occurrences=group['n_occurrences'],
@@ -284,9 +353,18 @@ def classify_index(corpus_dir: str, index_path: str) -> ClassifyResult:
     :func:`iter_classified` pass, deriving consistency + review flag from each
     record's raw extractor output.  Pure apart from reading the index and the
     body files (no network, no subprocess).
+
+    A fingerprint the shared pass could not read is collected into
+    ``result.unreadable`` rather than classified: it is reported as unassessed,
+    never as clean, and never silently absent from the denominator.
     """
     classifications: list[Classification] = []
+    unreadable: list[UnreadableFingerprint] = []
     for record in iter_classified(corpus_dir, index_path):
+        if isinstance(record, UnreadableFingerprint):
+            unreadable.append(record)
+            continue
+
         claim = record.claim
         prof = record.profile
         verdict = record.verdict
@@ -320,7 +398,7 @@ def classify_index(corpus_dir: str, index_path: str) -> ClassifyResult:
             touches_code=prof.touches_code,
         ))
 
-    return ClassifyResult(classifications=classifications)
+    return ClassifyResult(classifications=classifications, unreadable=unreadable)
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +496,10 @@ class Summary:
     samples_by_category: dict[str, list[Classification]]
     review_samples: list[Classification]
 
+    # Fingerprints whose body could not be read: never assessed, and excluded from
+    # every count and percentage above.
+    unreadable_fingerprints: int
+
     def settled_fraction(self) -> float:
         """Fraction of DISTINCT fingerprints settled (packaging + documentation)."""
         if not self.total_fingerprints:
@@ -469,6 +551,7 @@ def summarise(result: ClassifyResult, *, samples: int = DEFAULT_SAMPLES) -> Summ
         flag_detail_occurrences=dict(flag_detail_occ),
         samples_by_category=dict(samples_by_category),
         review_samples=review_samples,
+        unreadable_fingerprints=len(result.unreadable),
     )
 
 
@@ -510,6 +593,12 @@ def render_findings(summary: Summary) -> str:
             summary.total_fingerprints, summary.total_occurrences,
             100.0 * summary.settled_fraction()))
     lines.append('')
+    if summary.unreadable_fingerprints:
+        lines.append(
+            '**Unassessed (unreadable body): %d fingerprints.** They are not in any count or '
+            'percentage in this note; the figures describe a smaller corpus than the index.'
+            % summary.unreadable_fingerprints)
+        lines.append('')
 
     lines.append('## Content category (how much settles vs the residue)')
     lines.append('')
@@ -610,6 +699,9 @@ def _print_summary(summary: Summary) -> None:
           '%.1f%% settle deterministically' % (
               summary.total_fingerprints, summary.total_occurrences,
               100.0 * summary.settled_fraction()))
+    if summary.unreadable_fingerprints:
+        print('unassessed (unreadable body): %d fingerprints; the figures here exclude them'
+              % summary.unreadable_fingerprints)
     print('content category (fingerprints / occurrences):')
     for category in _REPORT_CATEGORIES:
         fp_count = summary.category_fingerprints.get(category, 0)
@@ -667,6 +759,17 @@ def main(argv: list[str] | None = None) -> int:
     write_findings(summary, findings_path)
 
     _print_summary(summary)
+    # Unassessed, not clean: name every fingerprint the pass could not read, so a
+    # corpus with missing or unreadable bodies cannot be mistaken for a smaller one.
+    # Stdout, unlike `record`'s stderr line: this is part of the measurement report.
+    if result.unreadable:
+        print('UNREADABLE (not classified): %d fingerprint(s)' % len(result.unreadable))
+        for record in result.unreadable[:_UNREADABLE_SHOWN]:
+            print('  %s  %s (%s): %s' % (
+                record.fingerprint[:12], record.representative_patch_name,
+                record.representative_package, record.error))
+        if len(result.unreadable) > _UNREADABLE_SHOWN:
+            print('  ... and %d more' % (len(result.unreadable) - _UNREADABLE_SHOWN))
     print('wrote classification table (%d fingerprints): %s' % (rows, out_path))
     print('wrote findings note: %s' % findings_path)
     return 0
