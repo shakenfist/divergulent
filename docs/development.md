@@ -50,8 +50,13 @@ reviewer cannot scroll past, which is the whole point: a file gets long
 a few dozen lines at a time, and no single diff is the one that made it
 long. So growing one past its headroom is a decision to argue for in
 the pull request description, not a thing to regenerate. The comment
-block baseline takes no headroom. `--update` only ever lowers an entry, and `--report` lists
-the oversize comment blocks without reading either baseline. `--init
+block baseline takes no headroom. `--update` only ever lowers an entry,
+and `--report` lists the oversize comment blocks without reading either
+baseline. The headroom does not compound: `--update` never raises an
+entry, so untracked growth stays bounded at 5% of the entry. The
+reasoning and measurements behind the 5% are in `README.md`, section
+Headroom, of `templates/source-size-ratchet/` in shakenfist/development
+(the tool's own comments cite it as "README.md, Headroom"). `--init
 [both|comments|length]` is the adoption mode, writing a baseline from
 the current tree. Generated trees are excluded through the optional,
 root-anchored glob files `tools/source-size-exclude` and
