@@ -41,6 +41,7 @@ exporter drops raw evidence, so no increment reaches a published artefact.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 
 # The rule identity recorded on the observation. Bump INCREMENT_VERSION when
@@ -83,3 +84,111 @@ def detail_fields(detail: str) -> dict:
     except (TypeError, ValueError):
         return {}
     return fields if isinstance(fields, dict) else {}
+
+
+@dataclasses.dataclass(frozen=True)
+class IncrementObservation:
+    """One live increment row, read back for a reviewer.
+
+    ``fields`` is the parsed ``detail`` and is ``{}`` when the column does not
+    parse; ``diff`` is the row's ``evidence``, which is the increment text
+    itself and may be absent.
+    """
+    fingerprint: str
+    fields: dict
+    diff: str | None
+    observed_by: str
+    rule_version: int
+    observed_at: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class IncrementReport:
+    """Every live increment a fingerprint carries, in ledger order.
+
+    A list rather than a single row because a revert can restore an earlier
+    blob exactly, putting two uploads with different increments behind one
+    fingerprint. The recorder refuses the second, so the table holds one today
+    -- but a later run or an imported export can put more there, and the key
+    cannot say which upload each belongs to. There is deliberately no accessor
+    for "the" increment: a reader that took one would show a reviewer an
+    increment belonging to some other upload, with nothing on screen to say so.
+    """
+    fingerprint: str
+    observations: tuple[IncrementObservation, ...]
+
+    @property
+    def ambiguous(self) -> bool:
+        """Whether the fingerprint carries more than one live increment."""
+        return len(self.observations) > 1
+
+
+def live_increment_for(conn, fingerprint: str) -> IncrementReport | None:
+    """The live increment observations on ``fingerprint``, or ``None`` if it carries none.
+
+    Filtered on kind and ``observed_by`` together, which is what an increment is
+    appended under: either half alone would match another rule's rows on the
+    same fingerprint. ``rule_version`` is deliberately not part of the filter --
+    an increment measured under an older rule is still the increment that was
+    measured, and hiding it would show a reviewer nothing where there is
+    something. The version travels with each row instead.
+    """
+    from divergulent.classify import ledger as ledger_mod  # lazy: keep this module import-light
+    found = []
+    for obs in ledger_mod.observations_for(conn, fingerprint):
+        if (obs['kind'] == INCREMENT_KIND and obs['observed_by'] == INCREMENT_OBSERVED_BY
+                and obs['superseded_at'] is None):
+            found.append(IncrementObservation(
+                fingerprint=obs['fingerprint'],
+                fields=detail_fields(obs['detail']),
+                diff=obs['evidence'],
+                observed_by=obs['observed_by'],
+                rule_version=obs['rule_version'],
+                observed_at=obs['observed_at']))
+    if not found:
+        return None
+    return IncrementReport(fingerprint=fingerprint, observations=tuple(found))
+
+
+def _count(fields: dict, key: str) -> str:
+    """One count from a ``detail``, or ``?`` where the row does not carry it as a number."""
+    value = fields.get(key)
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else '?'
+
+
+def _version_pair(fields: dict) -> str:
+    """The upload pair a row names, as ``package from..to``, with ``?`` for what it omits."""
+    parts = [fields.get(key) for key in ('source_package', 'from_version', 'to_version')]
+    package, from_version, to_version = ['?' if not isinstance(part, str) else part for part in parts]
+    return '%s %s..%s' % (package, from_version, to_version)
+
+
+def size_line(observation: IncrementObservation) -> str:
+    """One line of an increment's size: the upload pair, its counts, and whether the diff was cut.
+
+    Says what it cannot read rather than guessing: a ``detail`` that did not
+    parse, or one missing a count, renders as a line that reports the gap.
+    """
+    if not observation.fields:
+        return 'increment on %s: detail unreadable' % observation.fingerprint
+    line = '%s: +%s -%s (%s changed), %s binary files' % (
+        _version_pair(observation.fields),
+        _count(observation.fields, 'added'), _count(observation.fields, 'removed'),
+        _count(observation.fields, 'changed'), _count(observation.fields, 'binary_files'))
+    if observation.fields.get('truncated'):
+        line += ', diff cut at %s lines' % _count(observation.fields, 'max_lines')
+    return line
+
+
+def size_summary(report: IncrementReport) -> str:
+    """An increment report as text: one size line, or several under a line naming the ambiguity.
+
+    Rendering is kept apart from retrieval so a caller that wants the diff, or
+    the counts as numbers, does not go through text to reach them.
+    """
+    if not report.ambiguous:
+        return size_line(report.observations[0])
+    lines = ['%d live increments share this fingerprint; the ledger cannot say which upload each '
+             'belongs to' % len(report.observations)]
+    lines.extend('  ' + size_line(observation) for observation in report.observations)
+    return '\n'.join(lines)
