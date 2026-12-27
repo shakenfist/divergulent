@@ -290,7 +290,7 @@ label: it was added after 1d, and its whole purpose is to improve the conditions
 | A label is made against different input than the gate scored, so a disagreement is an artefact of the cap or the projection rather than a real miss. | 1c calls the same helpers rather than reimplementing them; 1d asserts equality against `risk.score`'s own path. |
 | Adjudication fatigue makes late labels worse than early ones, silently. | The pilot measures per-item time and a 10% re-adjudication; 1f reports both, and the full run records per-item seconds so a fatigue effect is visible in the data rather than assumed absent. |
 | The live ledger moves mid-run (it moved by 177 rows during planning), so the set cannot be reproduced. | Decision 9's pinning block, asserted by 1b. |
-| `tools/risk-framing/` trips the source-size ratchet. | `tools/source-size-ratchet.py:134,139` sets 1500 lines / 15 comment lines; both scripts should land well under. If either exceeds it, add a baseline entry in the same commit rather than trimming comments to fit. |
+| `tools/risk-framing/` trips the source-size ratchet. | `THRESHOLD` and `BLOCK_THRESHOLD` in `tools/source-size-ratchet.py` set 1500 lines / 15 comment lines; both scripts should land well under. If either exceeds it, add a baseline entry in the same commit rather than trimming comments to fit. |
 | The set is built, and no later phase ever uses it. | The master plan gates phase 4 and makes phase 5 a possible decline, so the set is the deliverable that survives either way — which is why it is phase 1 and not a side effect of phase 2. |
 
 ## Definition of done

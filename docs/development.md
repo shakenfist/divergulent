@@ -33,21 +33,30 @@ consistency audit. It runs as a pre-commit hook, so
 `pre-commit run --all-files` in CI is what makes it gate a merge.
 
 It measures two things against baselines in `tools/`, and a file fails
-only when it grows past its own entry:
+only when it grows past what its own entry allows:
 
 | Baseline | What it holds |
 |----------|---------------|
 | `tools/source-size-baseline` | Every source file over 1,500 lines, with its length |
 | `tools/comment-block-baseline` | Every file with a comment block over 15 lines, with the total of its oversize blocks and its longest |
 
-A listed file may stay exactly that size for ever. It may not grow, and
-nothing new may cross a threshold, unless the same pull request edits
-the baseline by hand — a one-line diff a reviewer cannot scroll past,
-which is the whole point: a file gets long a few dozen lines at a time,
-and no single diff is the one that made it long. So growing one is a
-decision to argue for in the pull request description, not a thing to
-regenerate. `--update` only ever lowers an entry, and `--report` lists
-the oversize comment blocks without reading either baseline. `--init
+A listed file may stay that size for ever. It may grow by up to 5% of
+its entry (truncated to a whole line) without an edit, because an exact
+entry is a merge conflict between any two pull requests that grow the
+file; the check names every file inside that headroom on every run.
+Past the headroom, or for anything new crossing a threshold, the same
+pull request must edit the baseline by hand — a one-line diff a
+reviewer cannot scroll past, which is the whole point: a file gets long
+a few dozen lines at a time, and no single diff is the one that made it
+long. So growing one past its headroom is a decision to argue for in
+the pull request description, not a thing to regenerate. The comment
+block baseline takes no headroom. `--update` only ever lowers an entry,
+and `--report` lists the oversize comment blocks without reading either
+baseline. The headroom does not compound: `--update` never raises an
+entry, so untracked growth stays bounded at 5% of the entry. The
+reasoning and measurements behind the 5% are in `README.md`, section
+Headroom, of `templates/source-size-ratchet/` in shakenfist/development
+(the tool's own comments cite it as "README.md, Headroom"). `--init
 [both|comments|length]` is the adoption mode, writing a baseline from
 the current tree. Generated trees are excluded through the optional,
 root-anchored glob files `tools/source-size-exclude` and
