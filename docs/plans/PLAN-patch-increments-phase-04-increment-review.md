@@ -1,0 +1,318 @@
+# Phase 4 — Increment review
+
+Planning effort: **high**. The phase writes to the decision ledger, whose two
+structural promises constrain what may be written and in what form; it touches
+what the published classification bundle exports; and it decides where a new
+kind of object lives in a schema that was not designed for it. The template
+puts ledger-adjacent correctness and subtle category questions at high effort.
+
+## Scope
+
+**In.** Make the *increment* — the upstream source a single upload changed —
+the thing a reviewer reads, instead of the whole collapsed blob:
+
+- correct the orig-tarball naming defect phase 3 shipped, which costs 33 of
+  the store's reconstructions, and re-measure the pairs it lost;
+- emit the increment as text: a unified diff between two reconstructed trees,
+  `debian/` excluded, bounded in size, suitable as input to
+  `fingerprint.normalise`;
+- join each increment to the blob fingerprint of its *to*-side upload, and
+  record it in the ledger as an `increment` **observation** on that
+  fingerprint;
+- surface it where a reviewer meets the blob: when a fingerprint carries an
+  increment observation, report the increment's size alongside the blob's and
+  make the increment diff the thing offered for reading;
+- document what an increment observation means, what bounds it, and what it
+  does not claim.
+
+**Out.**
+
+- **Verdict reuse across uploads as a deduplication play.** This phase was
+  scoped against the belief that every upload re-queues the whole blob. It
+  does not: the queue and the ledger key on the fingerprint, so an upload that
+  leaves the blob's normalised text unchanged reuses its verdict already, and
+  permanently. Measured cross-package dedup is 1.02×, so an increment hash
+  will almost never meet a verdict settled elsewhere. See *What the survey
+  found*; the master plan's phase-4 row and two of its open questions are
+  corrected at source in this phase's first commit.
+- **Composing a verdict.** Nothing here derives a new blob verdict from an old
+  blob verdict plus an increment verdict. No code composes verdicts today, and
+  inventing that is a decision about category semantics, not about review
+  surface area.
+- **Any change to `NORMALISATION_VERSION`** (`classify/measure.py:48`, still
+  1). The client hashes patch bodies with v1 to join the published bundle
+  (`sources/debian_patches.py:104`), and the bundle carries no normalisation
+  version, so a change is not detectable by an older client. Additive only.
+- **Publishing increments to clients.** No new bundle key, no ledger schema
+  bump, no `CATEGORY_ENUM_VERSION` change.
+- **The 64 MiB and 256 MiB limits** (issue #184). Two packages, `mono` and
+  `ncbi-tools6`, lose 135 pairs between them to those two bounds. The fix is a
+  streaming fetch, which is self-contained and not this phase's subject.
+- **Anomaly thresholds and baselines.** Phase 5, and still gated.
+
+## What the survey found
+
+Phase 4's section in the master plan was written before phases 1–3 executed
+and its central premise is false. Each claim was verified against the tree;
+the false ones are corrected in the master plan and `docs/plans/index.md` as
+part of this phase's first commit, so this is a record of what was wrong and
+not a list of corrections still to make.
+
+| Claim | Where | Verdict | What is true |
+|---|---|---|---|
+| "the whole blob being re-queued on every upload" | `PLAN-patch-increments.md:262` | **False** | `verdict.queue()` (`classify/verdict.py:230-252`) returns fingerprints, and the `decision` table is keyed `fingerprint TEXT NOT NULL` with no version column (`classify/ledger.py:306-323`). An unchanged normalised blob keeps its verdict. |
+| "does so forever" | `:270-272` | **False** | The fingerprint match *is* the permanent short-circuit. There is no TTL. What is absent is carry-forward for a *near*-unchanged blob. |
+| `normalise` strips hunk numbers and header paths | `:152` | True | `classify/fingerprint.py:131-144`. It also drops the pre-diff header; path stripping is the default, so an identical hunk in different files merges. |
+| `(normalisation version, hash)` is the fingerprint key | `:372-375` | **Half true** | The ledger keys on a bare fingerprint. The normalisation version lives only in the rebuildable index's `meta` table (`classify/measure.py:351-374`). `docs/deterministic-rules.md:58` overstates it. |
+| `fingerprints.sqlite` is a separate store from the curation-side file | `:111` | **One file** | It is the derived patch→fingerprint index, deleted and rebuilt from `patches.jsonl`. It holds no verdicts. |
+| PLAN-patch-classification is Complete with two design promises | `:455-458` | True, but **retired** | The file is not in the tree; read it with `git show 9f81851:docs/plans/PLAN-patch-classification.md`. Its index row is `docs/plans/index.md:35`. |
+| `corpus.py:241-243` records `patch_name` | `:102` | **Stale lines** | The fact holds, now at `classify/corpus.py:279-281`. |
+
+**The real cost, measured.** When a blob changes at all, its fingerprint
+changes and the *entire* blob is reviewed again, with no credit for the part
+already settled. The store's distribution is the argument for caring: of 2,366
+measured pairs the median upstream change is 2 lines and the 75th percentile
+53, against collapsed blobs that routinely run thousands of lines. anacron's
+own backdoor upload is the unusual case at 1,688 lines of a 2,588-line blob.
+
+**How much reuse already happens.** The survey fingerprinted
+`debian/patches/debian-changes*` from the crawl's stored tarballs for the
+1,217 consecutive pairs where both uploads have one: 685 (56%) already share a
+blob fingerprint and so already reuse a verdict. Only 12 pairs re-queue with
+no upstream change at all. This is a historical reconstruction in version
+order rather than observed re-crawls, and the live index holds one version per
+package (dated 2026-06-21), so re-queue-on-upload has never actually been
+observed there.
+
+**What phase 3 left to consume.** The store at
+`divergulent-reviews/increments/increments.jsonl` holds 4,086 appended rows
+resolving to 3,950 distinct `(source_package, from_version, to_version)` keys,
+last row winning: 2,366 `delta`, 1,380 `orig-changed`, 203 `error`, 1
+`no-pairs`, with 1,107 of the deltas exactly zero. Nothing in the package
+reads it; only the crawl's own resume does (`tools/increments/crawl.py:175`).
+
+**A defect phase 3 shipped.** `SnapshotSource.upload_files` takes
+`locations[0]` as a file's name (`divergulent/sources/snapshot.py:257`), on a
+docstring that says the locations "all describe the same bytes, so the first
+is read for the name" — but also says "the file's name is what `dpkg-source`
+needs". When snapshot publishes one hash under two names those statements
+conflict, and the name chosen is not the one the `.dsc` declares. Measured:
+`ilisp` stores `ilisp_5.12.0+cvs.2004.12.26.tar.gz` while its `.dsc` declares
+`ilisp_5.12.0+cvs.2004.12.26.orig.tar.gz`, and `dpkg-source` fails with
+`cannot fstat file`. Cost: 30 of `ilisp`'s 35 pairs, plus 3 more in `debmake`
+and `icewm` from unrelated patch errors. It degrades to an error row rather
+than a false zero, which is why phase 3's checks did not catch it.
+
+**Issue #184 is wrong in two ways**, found while checking that phase 3's
+deferred work was recorded. It says the 98 `refused` rows are "the entire
+upload history of two packages"; the store shows `mono` with 78 `delta` and 53
+`orig-changed` rows and `ncbi-tools6` with 16 and 22. It also names only the
+64 MiB fetch bound, while a second limit — the 256 MiB unpack bound — accounts
+for 37 further rows in those same two packages. Corrected as part of this
+phase's first commit.
+
+## Decisions
+
+1. **An increment is an observation, not a decision.** The ledger's first
+   structural promise, at `classify/record.py:9-14`, is that "a category
+   verdict is a decision; a dangerous-construct flag is an observation." An
+   increment
+   describes the patch; it does not adjudicate it. It is therefore an
+   `observation` row, and a package carrying one stays whatever category its
+   blob was decided to be.
+
+2. **It is keyed on the to-side upload's blob fingerprint, and that needs no
+   schema change.** The `observation` table holds `fingerprint, kind, detail,
+   evidence, observed_by, rule_version, observed_at, superseded_at` and has no
+   package or version column. That looks fatal and is not: a blob whose text
+   changed has a *different* fingerprint at each upload, so the fingerprint of
+   the to-side blob identifies the upload. An increment observation on that
+   fingerprint is unambiguous. Where two consecutive uploads share a blob
+   fingerprint there was no blob change to review, and the increment is not
+   recorded — which is the same answer the queue already gives.
+
+3. **The observation kind is `increment`.** The only kind in use today is
+   `dangerous-construct` (`classify/rules.py:345`); the `heuristic` / `llm` /
+   `human` vocabulary belongs to decisions, not observations, so there is no
+   collision.
+
+4. **`detail` carries the counts, `evidence` carries the diff.** `detail` is
+   the human-readable summary — added, removed, changed, and the version pair.
+   `evidence` holds the unified diff. The bundle exporter "drops all raw
+   evidence" (`classify/classification_bundle.py:112-120`), so this choice is
+   what keeps increments out of the published artefact without a schema
+   change. A reviewer reading the ledger still gets the diff.
+
+5. **Recording is idempotent, per the ledger's second promise.** An increment
+   observation is reproducible from `(fingerprint, observed_by,
+   rule_version)`, and the recorder must skip one that already exists live, as
+   `record.py` does for dangerous-construct flags. A second run appends
+   nothing.
+
+6. **The increment diff is bounded, and the bound is recorded in the row.** A
+   618,510-line increment exists in the store. Evidence that large has no
+   review value and would bloat the ledger, so the diff is truncated at a
+   stated line count and the row says it was truncated. A truncated increment
+   is still worth having: its counts are exact even when its text is not
+   complete, because the counts come from phase 3's measurement and not from
+   the emitted text.
+
+7. **The orig-name fix belongs to the crawl, not to the adapter's heuristics.**
+   `upload_files` should report the names a hash is published under rather
+   than choosing one, and the crawl — which has already fetched and parsed the
+   `.dsc`, and so knows the declared name — should place the file under the
+   name that `.dsc` declares. Guessing in the adapter would be a heuristic
+   where an authority is available. `read_dsc_checksums` already returns a
+   name-keyed mapping, so the authority is in hand.
+
+8. **Phase 3's store is re-used, not re-crawled.** Only the pairs the naming
+   defect lost are re-measured: `ilisp`'s 30 and, if its cause proves the
+   same, the 3 in `debmake` and `icewm`. That is roughly 105 requests. The
+   full 3,950-pair crawl is not repeated; it cost 11 h 53 m and 2.95 GB of
+   snapshot.debian.org's bandwidth, and nothing in this phase changes what it
+   measured.
+
+9. **Increment text is produced by re-unpacking, not by storing trees.** The
+   fetched archives are kept (2.9 GB); the unpacked trees are not, and should
+   not be. A step that needs the text re-runs `dpkg-source -x` over the stored
+   `.dsc`. This keeps the store's size flat and means the text is always
+   derivable from recorded bytes.
+
+10. **No increment is emitted for an `orig-changed` pair.** Phase 3 reports
+    those rather than papering over them, and the reason stands: the two trees
+    are not comparable without separating upstream change from distro change.
+    1,380 of 3,950 pairs are in this state and they get no increment
+    observation, which the documentation must say plainly.
+
+11. **Nothing in the client changes.** No bundle key, no schema version, no
+    change to what `score` or `show` report. The increment is a curation-side
+    review aid. If it later earns a place in the published bundle that is a
+    decision with a schema bump behind it, and a different phase.
+
+12. **The reviewer-facing surface is reporting, not routing.** This phase makes
+    the increment visible and readable where the blob is met; it does not
+    change queue priority, reviewability banding, or which tier a fingerprint
+    is sent to. Those are scoring changes, and changing them in the same phase
+    that introduces the data would make the effect unattributable.
+
+## Step plan
+
+| Step | Effort | Model | Isolation | Brief for sub-agent |
+|------|--------|-------|-----------|---------------------|
+| 4a | medium | sonnet | none | Fix the orig-naming defect. `divergulent/sources/snapshot.py:230-265`: `upload_files` currently takes `locations[0]` for a hash's name and size. Change `UploadFile` to carry every name the hash is published under (keep `name` as the first, for callers that want one, and add the full tuple), and rewrite the docstring, which currently both says the first location may be read for the name and says the name is what `dpkg-source` needs — those conflict, and the conflict is the bug. Then in `tools/increments/crawl.py`, where files are placed into `files/<pkg>/<version>/`, choose the name the upload's `.dsc` declares: `snapshot.read_dsc_checksums` already returns a `{file name: {algorithm: digest}}` mapping, so the declared names are in hand once the `.dsc` is fetched, and the `.dsc` is fetched first because the crawl special-cases `is_dsc`. Fall back to snapshot's first name when the `.dsc` declares nothing matching. Add a test using the real `ilisp` case: one hash published as both `ilisp_5.12.0+cvs.2004.12.26.tar.gz` and `ilisp_5.12.0+cvs.2004.12.26.orig.tar.gz`, with the `.dsc` declaring the latter, asserting the placed path is the declared name. Do not go to the network. |
+| 4b | high | opus | none | Emit the increment as text. `divergulent/reconstruct.py` computes counts by running `diff` with custom line formats (`_changed_lines`, around `:443`) and discards content; `TreeDelta` (`:110`) holds only `added`, `removed`, `binary_files`. Add a function that returns the *unified* diff of the same two trees under the same rules: `_EXCLUDED_FROM_TREE` (`debian`, `.pc`) excluded, binary files reported as names rather than bodies, truncated at a line ceiling that the caller passes and the return value reports as a flag. Do not change `TreeDelta` or any existing signature — this is an addition, and the counts stay the authority for size (decision 6). The output must be acceptable input to `classify.fingerprint.normalise`, so read `divergulent/classify/fingerprint.py:120-162` first and match what it expects to strip: hunk line numbers and file-header paths. Handle a file that is text on one side and binary on the other, a file with no trailing newline, and undecodable bytes — name each case in a test. Follow phase 3's whitespace rule: a whitespace-only line counts as changed, an empty line does not. |
+| 4c | high | opus | none | Record increments into the ledger. Write a curation-side tool under `tools/increments/` that reads the store (`divergulent-reviews/increments/increments.jsonl`, schema at `tools/increments/crawl.py:201`, last row wins per `(source_package, from_version, to_version)`), and for each `delta` row with a non-zero change: re-unpack the to-side upload from its stored `.dsc` with `reconstruct.reconstruct`, take `debian/patches/debian-changes*` from it, fingerprint it with the existing v1 normalisation (`classify/measure.py`, `NORMALISATION_VERSION = 1` — do not alter it), produce the increment text with 4b's function, and append an `observation` to the ledger with `kind='increment'`, `detail` carrying the counts and the version pair, and `evidence` carrying the diff. Read `divergulent/classify/record.py:1-30` for the two structural promises and `divergulent/classify/ledger.py` for the observation API; recording must be idempotent on `(fingerprint, observed_by, rule_version)` exactly as the dangerous-construct path is. Skip `orig-changed`, `error` and zero-delta rows, and skip a pair whose two uploads share a blob fingerprint (decision 2). Report counts of each skip reason — a skip that produces the same output as a legitimate empty answer is a wrong answer, so make each reason distinguishable. The tool writes to the curation-side ledger and must not be importable as part of the client package's runtime path. |
+| 4d | high | opus | none | Surface the increment where the blob is met. Find the reviewer-facing paths that report a fingerprint's size and content — `divergulent/classify/reviewability.py` for banding, and the triage surface in `divergulent/classify/triage_driver.py` (note `:321-323`, where a fingerprint with no index row is silently skipped, and `:480-485`, where oversized items route to a human) — and add, for a fingerprint carrying an `increment` observation, a report of the increment's size beside the blob's and a way to read the increment diff rather than the whole blob. **Do not change banding, queue priority or tier routing** (decision 12): this step reports, it does not route. Check whether any existing output is a published artefact before adding to it; `classification_bundle.py:112-130` exports every current verdict and drops raw evidence, and nothing here may change what a client receives. Add tests that assert the increment is shown when present and that the blob remains available, and one that asserts a fingerprint with no increment observation reports exactly what it does today. |
+| 4e | medium | sonnet | none | Document the increment observation. Extend `docs/increment-store.md`, which phase 3 wrote, and add whatever `docs/` page the increment observation itself belongs on: what an increment is, that it is an observation and never a decision, that it is keyed on the to-side blob fingerprint and why that is unambiguous, that `orig-changed` pairs get none and why (1,380 of 3,950 pairs), that the diff is truncated past a line ceiling while the counts stay exact, and that nothing reaches a client. Correct `docs/deterministic-rules.md:58`, which overstates the fingerprint key as carrying a normalisation version when the ledger stores a bare fingerprint. Update `ARCHITECTURE.md` only if the component inventory actually changed, and `AGENTS.md` only if a convention did; a deep dive belongs in `docs/` with a pointer, per this repository's doc discipline. |
+
+Steps run in sequence: 4b consumes 4a's corrected placement only incidentally,
+but 4c consumes 4b's function directly, 4d consumes 4c's observations, and all
+of them run `tox` and `pre-commit` in one shared worktree, which two
+concurrent steps would trip over.
+
+## Risks and mitigations
+
+- **An increment observation is recorded against the wrong upload.** Decision 2
+  rests on a blob fingerprint being unique per upload; if two uploads of one
+  package share a blob fingerprint *and* have a non-zero upstream delta, the
+  observation would be ambiguous. The survey measured 109 such pairs, all in
+  multi-patch series. *Mitigation:* 4c skips a pair whose uploads share a blob
+  fingerprint, and reports the count; the management session checks that count
+  against the survey's 109 before committing.
+
+- **The ledger grows without bound.** 2,366 delta rows each carrying a diff as
+  evidence, one of them 618,510 lines. *Mitigation:* decision 6's truncation,
+  with the ceiling stated in the plan and the row flagging that it fired. The
+  management session measures the ledger's size before and after 4c and
+  reports both.
+
+- **A client sees something new.** The strongest constraint in the phase.
+  *Mitigation:* done-criterion 6 greps the diff for any change to the bundle
+  exporter, the schema versions and `NORMALISATION_VERSION`, and the
+  management session re-reads `classification_bundle.py`'s entry construction
+  rather than trusting the grep.
+
+- **4d changes scoring while claiming only to report.** Reporting and routing
+  are adjacent in `triage_driver.py`. *Mitigation:* done-criterion 7 requires
+  a test asserting that a fingerprint with no increment observation reports
+  byte-identically to today, and the management session reads 4d's diff for
+  any touched comparison or sort key.
+
+- **Re-crawling `ilisp` hits the network for nothing** if the naming defect is
+  not the whole cause of its 30 failures. *Mitigation:* 4a's test reproduces
+  the failure offline from the two names first; the re-crawl runs only after
+  that test passes, and is gated on Mikal's agreement in the back brief.
+
+- **The increment text does not normalise.** `normalise` was written for patch
+  bodies, not for tree diffs, and 4b's output might not survive it.
+  *Mitigation:* 4b's own tests assert the round trip, and the management
+  session reproduces one by hand against a real stored upload before 4c runs.
+
+## Definition of done
+
+1. `divergulent/sources/snapshot.py` no longer chooses a file name from
+   `locations[0]`; `grep -n 'locations\[0\]' divergulent/sources/snapshot.py`
+   returns nothing, and its docstring no longer contains both of the
+   conflicting sentences quoted in *What the survey found*.
+2. A test reproduces the `ilisp` two-name case offline and fails if the
+   declared name is not the one placed. Verified by mutation: reverting the
+   placement to snapshot's first name makes that test fail.
+3. `ilisp`'s rows in the store read `delta` or `orig-changed` rather than
+   `reconstruct-failed`, for at least 25 of the 30 pairs the defect lost.
+   Checked by querying the store after the re-crawl.
+4. `reconstruct.py` exposes a unified-diff function whose output
+   `classify.fingerprint.normalise` accepts, demonstrated by a test that
+   normalises a real stored upload's increment and gets a stable hash twice.
+5. `TreeDelta`'s fields are unchanged, and no existing function in
+   `reconstruct.py` changed signature. Checked with
+   `git diff develop..HEAD -- divergulent/reconstruct.py`.
+6. No client-visible change: `git diff develop..HEAD` touches none of
+   `classify/classification_bundle.py`, `classify/export.py` or the
+   `LEDGER_SCHEMA_VERSION`, `CATEGORY_ENUM_VERSION` and
+   `NORMALISATION_VERSION` constants. Any hit is justified in the execution
+   notes or reverted.
+7. A test asserts that a fingerprint carrying no `increment` observation
+   produces the same reviewer-facing output as before the phase.
+8. Recording is idempotent: running 4c's tool twice over the same store
+   appends no second observation. Demonstrated by row counts before and after
+   the second run.
+9. Every skip reason in 4c is separately counted and reported, and the counts
+   sum to the number of store rows not recorded.
+10. The pairs skipped for sharing a blob fingerprint number within 10% of the
+    survey's measured 109, or the difference is explained in the execution
+    notes.
+11. `docs/deterministic-rules.md:58` no longer claims the fingerprint key
+    carries a normalisation version.
+12. No fact about what an increment is, is stated differently on two pages:
+    `docs/increment-store.md` and the new documentation agree on whether it is
+    an observation, what it is keyed on, and that `orig-changed` pairs get
+    none.
+13. `pre-commit run --all-files` passes all hooks, and the test suite's
+    pass/skip/fail counts are recorded in the execution notes — a criterion
+    phase 3 set and did not meet.
+14. The master plan's phase-4 row, its two phase-4 open questions, and the
+    `index.md` row state what the survey found rather than the false premise,
+    and issue #184 names both limits and no longer claims two whole package
+    histories.
+
+## Execution notes
+
+*(filled in as the phase runs)*
+
+## Back brief
+
+Before executing any step, back brief the operator on your understanding of
+this plan. Three points need an answer first:
+
+1. **The `ilisp` re-crawl.** Step 4a's fix is verified offline, but
+   done-criterion 3 needs roughly 105 live requests to snapshot.debian.org to
+   re-measure the pairs the defect lost. That is a live external host and
+   needs an explicit yes.
+2. **The truncation ceiling** for increment evidence (decision 6). The plan
+   does not name a number. The store's distribution — p50 2 lines, p75 53, p90
+   1,001, p99 15,267, max 618,510 — suggests a ceiling in the low thousands
+   keeps every increment a human would read, but it is a judgement about what
+   the ledger should be willing to hold.
+3. **Where the increment documentation lives** (step 4e): extending
+   `docs/increment-store.md`, or a new page beside it with the store page
+   pointing at it.
