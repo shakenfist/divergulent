@@ -574,6 +574,45 @@ class PreflightTestCase(testtools.TestCase):
                  '--worklist', self._empty_worklist(directory)]))
 
 
+class DeclaredNameTestCase(testtools.TestCase):
+    """A hash published under several names is placed under the one the ``.dsc`` declares."""
+
+    VERSIONS = ('5.12.0+cvs.2004.12.26-1', '5.12.0+cvs.2004.12.26-2')
+    DECLARED = 'ilisp_5.12.0+cvs.2004.12.26.orig.tar.gz'
+    OTHER = 'ilisp_5.12.0+cvs.2004.12.26.tar.gz'
+
+    def _placed(self, names):
+        """The files beside each ``.dsc`` when the orig's hash is listed under ``names``, in that order."""
+        archive = _Archive()
+        for version in self.VERSIONS:
+            archive.add('ilisp', version)
+        for version in self.VERSIONS:
+            fileinfo = archive.json_by_key['ilisp:%s' % version]['fileinfo']
+            locations = fileinfo[hashlib.sha1(b'upstream tarball bytes').hexdigest()]
+            locations[:] = [dict(locations[0], name=name) for name in names]
+
+        listings = []
+
+        def delta(from_dsc, to_dsc, *, workspace, max_unpack_bytes):
+            listings.extend(sorted(os.listdir(os.path.dirname(dsc))) for dsc in (from_dsc, to_dsc))
+            return reconstruct.TreeDelta(added=3, removed=1)
+
+        with tempfile.TemporaryDirectory() as work_dir:
+            crawl.crawl(['ilisp'], work_dir, make_source=lambda _interval: SnapshotSource(archive.http()),
+                        delta=delta, quiet=True, report=lambda _line: None)
+        return listings
+
+    def _expected(self, orig_name):
+        return [sorted([orig_name, 'ilisp_%s.debian.tar.xz' % version, 'ilisp_%s.dsc' % version])
+                for version in self.VERSIONS]
+
+    def test_the_declared_name_wins_over_the_first_listed(self):
+        self.assertEqual(self._expected(self.DECLARED), self._placed([self.OTHER, self.DECLARED]))
+
+    def test_the_first_name_is_used_when_none_is_declared(self):
+        self.assertEqual(self._expected(self.OTHER), self._placed([self.OTHER, 'ilisp.tar.gz']))
+
+
 class StorePlacementTestCase(testtools.TestCase):
     """A file already sitting at the upload's path is not trusted on sight."""
 

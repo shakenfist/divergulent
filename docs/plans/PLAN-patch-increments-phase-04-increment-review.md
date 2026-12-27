@@ -297,7 +297,37 @@ concurrent steps would trip over.
 
 ## Execution notes
 
-*(filled in as the phase runs)*
+Begun 2026-12-27 (AEDT).
+
+**The back brief's four answers.** The `ilisp` re-crawl runs, but only once
+4a's offline test reproduces the failure, so the network is spent on a fix
+already proven. The truncation ceiling is **5,000 lines**, chosen to match
+`REVIEWABILITY_OVERSIZED_LINES` in `divergulent/classify/reviewability.py`,
+where the codebase already declares a diff past human review — a number the
+tree can be checked against rather than one invented here. The increment
+observation gets its own documentation page, with `docs/increment-store.md`
+linking to it, because the store is curation-side crawl output while the
+observation is ledger content with different readers. This session may push
+and open the pull request.
+
+**4a swept three more instances of its own defect.** The step's brief asked
+only that the *placement* name stop being taken from the archive's first
+location. Reviewing it showed `is_dsc`, `is_debian_tarball` and `is_orig` all
+judging `name` alone, which is the same root cause one level down: with
+`ilisp`'s tarball listed under its plain name first, `UploadFiles.origs` would
+report the upload as having no orig at all. Only `is_dsc` has a production
+caller and it degrades safely, so nothing observed was broken — but a
+half-swept class is what the next review round finds. The properties now judge
+across every name. Added by the management session, not the step's agent.
+
+**A strictness change kept deliberately.** 4a now validates every location of
+a hash rather than only the first, so a malformed later location fails the
+upload where it was previously ignored. This was not asked for. It is kept
+because the name a malformed location would have carried may be the declared
+one, and failing with `malformed file info` is more honest than falling back
+to a name `dpkg-source` cannot find and reporting `cannot fstat`. The first
+crawl saw no malformed location in 4,102 uploads, so the stricter check is
+inert against what the archive actually serves.
 
 ## Back brief
 
