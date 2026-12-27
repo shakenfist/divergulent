@@ -33,7 +33,7 @@ consistency audit. It runs as a pre-commit hook, so
 `pre-commit run --all-files` in CI is what makes it gate a merge.
 
 It measures two things against baselines in `tools/`, and a file fails
-only when it grows past its own entry:
+only when it grows past what its own entry allows:
 
 | Baseline | What it holds |
 |----------|---------------|

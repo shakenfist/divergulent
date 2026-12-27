@@ -57,6 +57,10 @@ repos:
         # that touches only one of the latter, so there is no `files:`
         # pattern that is not narrower than what the check reads.
         always_run: true
+        # The notes are the point of the headroom: pre-commit prints a
+        # passing hook's output only with this, and without it growth
+        # inside the band is invisible.
+        verbose: true
 
       - id: tox-flake8
         name: tox flake8
