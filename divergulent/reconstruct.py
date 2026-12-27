@@ -11,9 +11,11 @@ so it handles ``3.0 (quilt)``, ``1.0`` and native sources without this module
 knowing the difference, applies the series in the order and at the strip level
 ``debian/patches/series`` asks for, and checks every file against the
 ``.dsc``'s checksums before it unpacks anything. ``diff`` does the comparing,
-asked for one line per change so that nothing has to be parsed out of a
-unified diff. Both run through an injectable seam, which dispatches on the
-program name, so tests need neither tool nor archives.
+twice over: counting asks for one line per change, so that nothing has to be
+parsed out of a unified diff, and reading asks for the unified diff itself,
+because a reviewer needs the content the counts discard. Both run through an
+injectable seam, which dispatches on the program name, so tests need neither
+tool nor archives.
 
 The archives are third-party downloads and one captured upload carries a
 working backdoor, so nothing here builds or runs what it unpacks, and the
@@ -64,6 +66,14 @@ MAX_ARCHIVE_MEMBERS = 500_000
 # Read a bounded payload in pieces, so a stream built to expand costs this much
 # memory at a time and no more.
 EXPAND_CHUNK_BYTES = 1024 * 1024
+
+# How many lines of increment text are worth emitting. It matches
+# ``REVIEWABILITY_OVERSIZED_LINES`` in ``divergulent/classify/reviewability.py``,
+# where this codebase already draws the line past which a diff is not reviewed
+# by a human: text beyond it buys no review and costs whatever stores it. The
+# counts remain exact when the text is cut, because they are measured from the
+# trees rather than read back out of this.
+MAX_INCREMENT_LINES = 5000
 
 # The packaging directory is the distro's own rather than upstream source, and
 # the quilt state directory is the unpacker's working copy of files the series
@@ -125,6 +135,33 @@ class TreeDelta:
     @property
     def changed(self) -> int:
         return self.added + self.removed
+
+
+@dataclass(frozen=True)
+class TreeIncrement:
+    """What one upload changed upstream, as text a reviewer can read.
+
+    ``text`` is the concatenated unified diff of the files that differ, one
+    ``diff -u`` per file and nothing between them, so it carries no record a
+    normaliser would not recognise -- in particular no ``Only in`` line, which
+    a per-file comparison never produces and which a normaliser would fold into
+    a hash as though it were a line of changed source.
+
+    ``binary_files`` holds the names of the files that differ but have no text
+    to show, and it holds names only. Their bodies are not diffable and a
+    ``Binary files ... differ`` record in ``text`` would be read as content by
+    anything hashing it, so the fact that such a file changed is reported
+    beside the text rather than inside it. The names are complete even when the
+    text was cut.
+
+    ``truncated`` says the text stops short of the whole difference. The line
+    counts in ``TreeDelta`` do not, which is why size is asked of them and not
+    of this.
+    """
+
+    text: str
+    binary_files: tuple[str, ...] = ()
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -379,6 +416,63 @@ def tree_delta(from_tree: str, to_tree: str, *,
     return TreeDelta(added=added, removed=removed, binary_files=binary)
 
 
+def tree_increment(from_tree: str, to_tree: str, *,
+                   run: Callable[..., subprocess.CompletedProcess] = _run,
+                   max_lines: int | None = MAX_INCREMENT_LINES) -> TreeIncrement | ReconstructionFailure:
+    """The unified diff of two unpacked uploads, under the rules ``tree_delta`` counts by.
+
+    The same files are compared, in the same order, with ``debian/`` and the
+    unpacker's state directory left out and links neither followed nor shown,
+    so the text and the counts describe one difference and not two. A file only
+    one upload has is diffed against an empty one and so reads as the whole file
+    arriving or going.
+
+    The output is a reviewer's artefact and a normaliser's input at once, which
+    is what keeps it to the unified diff alone: every record in it is a header,
+    a hunk marker, a change line, a context line or the no-trailing-newline
+    marker, each of which a normaliser recognises and handles. Anything else
+    would survive normalisation verbatim and be hashed as though it were
+    changed source. A line of source that itself begins ``--- `` or ``+++ ``
+    is the one record a normaliser reads as a header rather than as content,
+    which is why counting does not read a unified diff at all; here it costs a
+    little fidelity and nothing in the stability a hash needs.
+
+    ``max_lines`` cuts the text once it has grown past what a human will read;
+    the cut never lands on a file header, so no file is announced without any
+    of its difference. ``None`` asks for the whole thing.
+    """
+    lines: list[str] = []
+    binary: list[str] = []
+    truncated = False
+    names = set(_source_files(from_tree)) | set(_source_files(to_tree))
+    for name in sorted(names):
+        before = _regular_or_empty(os.path.join(from_tree, name))
+        after = _regular_or_empty(os.path.join(to_tree, name))
+        if _same_bytes(before, after):
+            continue
+        if _has_nul(before) or _has_nul(after):
+            binary.append(name)
+            continue
+        if truncated:
+            # The text is already full. The walk goes on because a binary
+            # file's name costs nothing to report and is wanted whole.
+            continue
+        outcome = _unified_diff(name, before, after, run=run)
+        if isinstance(outcome, ReconstructionFailure):
+            return outcome
+        if outcome is None:
+            binary.append(name)
+            continue
+        if max_lines is not None and len(lines) + len(outcome) > max_lines:
+            lines.extend(outcome[:max(max_lines - len(lines), 0)])
+            lines = _without_a_contentless_tail(lines)
+            truncated = True
+            continue
+        lines.extend(outcome)
+    return TreeIncrement(text='\n'.join(lines) + '\n' if lines else '',
+                         binary_files=tuple(binary), truncated=truncated)
+
+
 def upload_delta(from_dsc: str, to_dsc: str, *,
                  run: Callable[..., subprocess.CompletedProcess] = _run,
                  max_unpack_bytes: int | None = MAX_UNPACK_BYTES,
@@ -481,6 +575,60 @@ def _changed_lines(before: str, after: str, *,
         elif record.startswith(b'-'):
             removed += 1
     return added, removed, 0
+
+
+def _unified_diff(name: str, before: str, after: str, *,
+                  run: Callable[..., subprocess.CompletedProcess]) -> list[str] | None | ReconstructionFailure:
+    """One file's unified diff as a list of lines, or None if ``diff`` called it binary.
+
+    The labels replace the paths ``diff`` would otherwise print, which are a
+    scratch directory's and a timestamp. Each side is labelled with the file's
+    path in the upload, or ``/dev/null`` where that upload does not have it,
+    which is the convention a reader already knows and is what a normaliser
+    strips.
+
+    The bytes are decoded rather than carried, because the text is destined for
+    a normaliser and a hash, both of which work on characters. An undecodable
+    byte that the null-byte sniff did not catch becomes a replacement
+    character: the same bytes always produce the same text, so a hash taken
+    over it is still stable, and the alternative is losing the whole file's
+    difference over one byte of it.
+    """
+    arguments = [DIFF, '-u',
+                 '--label', name if before != _EMPTY_FILE else _EMPTY_FILE,
+                 '--label', name if after != _EMPTY_FILE else _EMPTY_FILE,
+                 '--', before, after]
+    try:
+        result = run(arguments, timeout=DIFF_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return ReconstructionFailure('compare', after, 'diff timed out')
+    if result.returncode not in (0, 1):
+        return ReconstructionFailure('compare', after, _failure_detail(result))
+
+    body = (result.stdout or b'').decode('utf-8', 'replace')
+    lines = body.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    # Every line of a unified diff's body carries a marker, so only diff's own
+    # message about a file it would not compare begins this way. It is the last
+    # word on whether a file is binary, as it is for the counts.
+    if any(line.startswith('Binary files ') for line in lines):
+        return None
+    return lines
+
+
+def _without_a_contentless_tail(lines: list[str]) -> list[str]:
+    """``lines`` with any header it ends on removed.
+
+    A cut can land between a ``---`` header and the ``+++`` that belongs with
+    it, which leaves a normaliser a marker whose pair it never meets, and a
+    reader a file announced with nothing to show; it can equally land after a
+    hunk header, which announces a hunk the same way. Dropping those ends the
+    text on content or on nothing.
+    """
+    while lines and (lines[-1].startswith(('--- ', '+++ ')) or lines[-1].startswith('@@')):
+        lines.pop()
+    return lines
 
 
 def _path_or_empty(path: str) -> str:

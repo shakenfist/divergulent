@@ -21,6 +21,7 @@ from unittest import mock
 import testtools
 
 from divergulent import reconstruct
+from divergulent.classify import fingerprint, reviewability
 from divergulent.reconstruct import OrigChanged, ReconstructionFailure, TreeDelta
 from divergulent.sources import snapshot
 
@@ -627,3 +628,261 @@ class ExpandedBytesTestCase(ScratchTestCase):
         with open(path, 'wb') as handle:
             handle.write(b'x' * 4096)
         self.assertEqual(4096, reconstruct.declared_unpacked_bytes([path]))
+
+
+# Every record a unified diff's body can hold begins with one of these, or is
+# the empty line diff writes for an empty line of context. A record beginning
+# any other way -- `Only in <dir>: <file>`, `Binary files A and B differ` -- is
+# one `fingerprint.normalise` does not know and would hash as though it were a
+# line of changed source.
+_RECOGNISED_RECORD_STARTS = ('+', '-', ' ', '@', '\\')
+
+
+def _unrecognised_records(text):
+    """The lines of an increment that a normaliser could not place."""
+    return [line for line in text.split('\n')
+            if line and not line.startswith(_RECOGNISED_RECORD_STARTS)]
+
+
+def _counted_change_records(text):
+    """The change lines of an increment, counted as the measurement counts them.
+
+    One per `+` or `-` line that holds a character after its marker, with the
+    file headers left out: a whitespace-only line is such a character and an
+    empty line is not, which is the rule the line counts were made under.
+    """
+    return [line for line in text.split('\n')
+            if line[:4] not in ('--- ', '+++ ') and line[:1] in ('+', '-') and len(line) >= 2]
+
+
+class TreeIncrementTestCase(ScratchTestCase):
+    """The text of a difference, under the rules the counts are made by."""
+
+    def increment(self, before, after, **kwargs):
+        result = reconstruct.tree_increment(*self.tree_pair(before, after), **kwargs)
+        self.assertIsInstance(result, reconstruct.TreeIncrement)
+        return result
+
+    def assertAgreesWithTheCounts(self, before, after):
+        """The text's change lines number what the measurement counted."""
+        paths = self.tree_pair(before, after)
+        delta = reconstruct.tree_delta(*paths)
+        self.assertIsInstance(delta, TreeDelta)
+        increment = reconstruct.tree_increment(*paths)
+        self.assertIsInstance(increment, reconstruct.TreeIncrement)
+        self.assertFalse(increment.truncated)
+        self.assertEqual(delta.changed, len(_counted_change_records(increment.text)))
+        self.assertEqual(delta.binary_files, len(increment.binary_files))
+        return increment
+
+    def test_an_unchanged_tree_has_no_text(self):
+        increment = self.increment({'main.c': b'one\ntwo\n'}, {'main.c': b'one\ntwo\n'})
+        self.assertEqual('', increment.text)
+        self.assertEqual((), increment.binary_files)
+        self.assertFalse(increment.truncated)
+
+    def test_a_changed_line_is_shown_on_both_sides(self):
+        increment = self.increment({'main.c': b'one\ntwo\nthree\n'}, {'main.c': b'one\nTWO\nthree\n'})
+        self.assertIn('-two', increment.text.split('\n'))
+        self.assertIn('+TWO', increment.text.split('\n'))
+        self.assertIn(' one', increment.text.split('\n'))
+
+    def test_packaging_changes_produce_no_text(self):
+        increment = self.increment({'main.c': b'one\n', 'debian/changelog': b'old\n',
+                                    '.pc/applied-patches': b'debian-changes\n'},
+                                   {'main.c': b'one\n', 'debian/changelog': b'new\n',
+                                    '.pc/applied-patches': b'debian-changes\nmore\n'})
+        self.assertEqual('', increment.text)
+
+    def test_a_file_only_the_later_upload_has_is_a_diff_and_not_an_only_in_line(self):
+        increment = self.increment({}, {'backdoor.c': b'one\ntwo\n'})
+        self.assertEqual([], _unrecognised_records(increment.text))
+        self.assertIn('+++ backdoor.c', increment.text.split('\n'))
+        self.assertIn('--- /dev/null', increment.text.split('\n'))
+        self.assertEqual(['+one', '+two'], _counted_change_records(increment.text))
+
+    def test_a_file_only_the_earlier_upload_has_is_a_diff_and_not_an_only_in_line(self):
+        increment = self.increment({'gone.c': b'one\ntwo\n'}, {})
+        self.assertEqual([], _unrecognised_records(increment.text))
+        self.assertIn('--- gone.c', increment.text.split('\n'))
+        self.assertIn('+++ /dev/null', increment.text.split('\n'))
+        self.assertEqual(['-one', '-two'], _counted_change_records(increment.text))
+
+    def test_a_binary_file_is_named_rather_than_shown(self):
+        increment = self.increment({'logo.png': b'\x89PNG\x00one\n'}, {'logo.png': b'\x89PNG\x00two\n'})
+        self.assertEqual(('logo.png',), increment.binary_files)
+        self.assertEqual('', increment.text)
+        self.assertNotIn('Binary files', increment.text)
+
+    def test_a_file_binary_on_one_side_only_is_named_rather_than_shown(self):
+        increment = self.increment({'table': b'one\ntwo\n'}, {'table': b'one\x00two\n'})
+        self.assertEqual(('table',), increment.binary_files)
+        self.assertEqual('', increment.text)
+
+    def test_a_file_diff_calls_binary_that_the_sniff_missed_is_named_rather_than_shown(self):
+        before, after = self.tree_pair({'blob': b'one\n'}, {'blob': b'two\n'})
+        run = FakeRun(returncode=1, stdout=b'Binary files blob and blob differ\n')
+        increment = reconstruct.tree_increment(before, after, run=run)
+        self.assertEqual(('blob',), increment.binary_files)
+        self.assertEqual('', increment.text)
+        self.assertEqual([], _unrecognised_records(increment.text))
+
+    def test_a_binary_file_is_still_named_once_the_text_has_been_cut(self):
+        body = b''.join(b'line %d\n' % number for number in range(50))
+        increment = self.increment({'a.c': body, 'z.png': b'\x89PNG\x00one\n'},
+                                   {'a.c': body.upper(), 'z.png': b'\x89PNG\x00two\n'},
+                                   max_lines=5)
+        self.assertTrue(increment.truncated)
+        self.assertEqual(('z.png',), increment.binary_files)
+
+    def test_a_file_without_a_trailing_newline_says_so(self):
+        increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo'}, {'main.c': b'one\nTWO'})
+        self.assertEqual(2, increment.text.count('\\ No newline at end of file'))
+
+    def test_a_trailing_newline_arriving_is_shown_without_an_unknown_record(self):
+        increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo'}, {'main.c': b'one\ntwo\n'})
+        self.assertEqual([], _unrecognised_records(increment.text))
+        self.assertEqual(1, increment.text.count('\\ No newline at end of file'))
+
+    def test_undecodable_bytes_the_sniff_missed_keep_the_rest_of_the_file(self):
+        before, after = self.tree_pair({'t.c': b'one\n'}, {'t.c': b'one\nbad \xff\xfe here\n'})
+        self.assertFalse(reconstruct._has_nul(os.path.join(after, 't.c')))
+        increment = reconstruct.tree_increment(before, after)
+        self.assertEqual((), increment.binary_files)
+        self.assertEqual([], _unrecognised_records(increment.text))
+        self.assertEqual(1, len(_counted_change_records(increment.text)))
+        self.assertIn('bad', increment.text)
+
+    def test_undecodable_bytes_normalise_to_the_same_text_every_time(self):
+        before, after = self.tree_pair({'t.c': b'one\n'}, {'t.c': b'one\nbad \xff\xfe here\n'})
+        first = reconstruct.tree_increment(before, after)
+        second = reconstruct.tree_increment(before, after)
+        self.assertEqual(fingerprint.fingerprint(first.text), fingerprint.fingerprint(second.text))
+
+    def test_a_whitespace_only_line_is_shown_and_counted(self):
+        increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo\n'}, {'main.c': b'one\n   \ntwo\n'})
+        self.assertEqual(['+   '], _counted_change_records(increment.text))
+
+    def test_an_empty_line_is_shown_and_not_counted(self):
+        increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo\n'}, {'main.c': b'one\n\ntwo\n'})
+        self.assertEqual([], _counted_change_records(increment.text))
+        self.assertIn('+', increment.text.split('\n'))
+
+    def test_an_empty_line_and_a_whitespace_only_line_together_count_as_one(self):
+        increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo\n'},
+                                                   {'main.c': b'one\n\n   \ntwo\n'})
+        self.assertEqual(['+   '], _counted_change_records(increment.text))
+
+    def test_the_text_agrees_with_the_counts_across_a_mixed_tree(self):
+        self.assertAgreesWithTheCounts(
+            {'main.c': b'one\ntwo\nthree\n', 'gone.c': b'x\ny\n', 'logo.png': b'\x89PNG\x00one\n',
+             'noeol': b'one\ntwo', 'contrib/debian/rules': b'old\n', 'debian/changelog': b'old\n'},
+            {'main.c': b'one\nTWO\nthree\n', 'new.c': b'hi\n', 'logo.png': b'\x89PNG\x00two\n',
+             'noeol': b'one\nTWO', 'contrib/debian/rules': b'new\n', 'debian/changelog': b'new\n'})
+
+    def test_a_symbolic_link_is_neither_followed_nor_shown(self):
+        before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'one\n'})
+        os.symlink('/etc/hostname', os.path.join(before, 'link'))
+        os.symlink('/etc/hosts', os.path.join(after, 'link'))
+        increment = reconstruct.tree_increment(before, after)
+        self.assertEqual('', increment.text)
+
+    def test_text_past_the_ceiling_is_cut_and_flagged(self):
+        body = b''.join(b'line %d\n' % number for number in range(200))
+        increment = self.increment({'main.c': body}, {'main.c': body.upper()}, max_lines=20)
+        self.assertTrue(increment.truncated)
+        self.assertEqual(20, len(increment.text.split('\n')) - 1)
+
+    def test_a_difference_within_the_ceiling_is_not_flagged(self):
+        increment = self.increment({'main.c': b'one\n'}, {'main.c': b'two\n'}, max_lines=20)
+        self.assertFalse(increment.truncated)
+
+    def test_no_ceiling_emits_the_whole_difference(self):
+        body = b''.join(b'line %d\n' % number for number in range(200))
+        increment = self.increment({'main.c': body}, {'main.c': body.upper()}, max_lines=None)
+        self.assertFalse(increment.truncated)
+        self.assertEqual(400, len(_counted_change_records(increment.text)))
+
+    def test_a_cut_text_is_still_what_a_normaliser_accepts(self):
+        body = b''.join(b'line %d\n' % number for number in range(200))
+        increment = self.increment({'main.c': body}, {'main.c': body.upper()}, max_lines=20)
+        self.assertEqual([], _unrecognised_records(increment.text))
+        self.assertNotEqual('', fingerprint.normalise(increment.text))
+
+    def test_a_cut_never_leaves_a_file_announced_with_nothing_to_show(self):
+        files = {'f%02d' % number: b'one\ntwo\n' for number in range(8)}
+        changed = {name: b'one\nTWO\n' for name in files}
+        whole = self.increment(files, changed, max_lines=None)
+        for ceiling in range(1, len(whole.text.split('\n')) + 1):
+            increment = self.increment(files, changed, max_lines=ceiling)
+            records = increment.text.split('\n')[:-1] if increment.text else []
+            self.assertEqual([], _unrecognised_records(increment.text))
+            if records:
+                self.assertFalse(records[-1].startswith(('--- ', '+++ ', '@@')),
+                                 'ceiling %d ended the text on %r' % (ceiling, records[-1]))
+
+    def test_the_ceiling_is_the_line_count_the_codebase_calls_unreviewable(self):
+        self.assertEqual(reviewability.REVIEWABILITY_OVERSIZED_LINES, reconstruct.MAX_INCREMENT_LINES)
+
+    def test_a_failed_comparison_is_reported(self):
+        before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'two\n'})
+        run = FakeRun(returncode=2, stderr=b'diff: main.c: Permission denied\n')
+        result = reconstruct.tree_increment(before, after, run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('compare', result.operation)
+        self.assertEqual('diff: main.c: Permission denied', result.detail)
+
+    def test_a_comparison_timeout_is_reported(self):
+        before, after = self.tree_pair({'main.c': b'one\n'}, {'main.c': b'two\n'})
+        run = FakeRun(raises=subprocess.TimeoutExpired(['diff'], 1))
+        result = reconstruct.tree_increment(before, after, run=run)
+        self.assertIsInstance(result, ReconstructionFailure)
+        self.assertEqual('diff timed out', result.detail)
+
+
+class IncrementNormalisationTestCase(FixtureBackedTestCase):
+    """A real upload pair's increment, put through the fingerprint normaliser."""
+
+    def _trees(self, pair):
+        scratch = self.scratch()
+        trees = []
+        for version in pair:
+            tree = os.path.join(scratch, version)
+            self.assertEqual(tree, reconstruct.reconstruct(_dsc(version), tree))
+            self.addCleanup(reconstruct.remove_tree, tree)
+            trees.append(tree)
+        return trees
+
+    def test_a_real_upload_pairs_increment_normalises_to_a_stable_hash(self):
+        trees = self._trees(FIRST_PAIR)
+        first = reconstruct.tree_increment(*trees)
+        second = reconstruct.tree_increment(*trees)
+        self.assertIsInstance(first, reconstruct.TreeIncrement)
+        self.assertNotEqual('', first.text)
+        self.assertEqual(fingerprint.normalise(first.text), fingerprint.normalise(second.text))
+        self.assertEqual(fingerprint.fingerprint(first.text), fingerprint.fingerprint(second.text))
+
+    def test_a_real_upload_pairs_increment_holds_no_record_a_normaliser_cannot_place(self):
+        increment = reconstruct.tree_increment(*self._trees(FIRST_PAIR), max_lines=None)
+        self.assertEqual([], _unrecognised_records(increment.text))
+
+    def test_a_real_upload_pairs_increment_agrees_with_the_published_counts(self):
+        trees = self._trees(FIRST_PAIR)
+        increment = reconstruct.tree_increment(*trees, max_lines=None)
+        self.assertFalse(increment.truncated)
+        self.assertEqual(FIRST_PAIR_ADDED + FIRST_PAIR_REMOVED,
+                         len(_counted_change_records(increment.text)))
+
+    def test_a_real_upload_pairs_increment_is_within_the_default_ceiling(self):
+        increment = reconstruct.tree_increment(*self._trees(FIRST_PAIR))
+        self.assertFalse(increment.truncated)
+        self.assertGreater(reconstruct.MAX_INCREMENT_LINES, len(increment.text.split('\n')) - 1)
+
+    def test_a_real_increment_cut_short_is_still_a_stable_normaliser_input(self):
+        trees = self._trees(FIRST_PAIR)
+        increment = reconstruct.tree_increment(*trees, max_lines=100)
+        self.assertTrue(increment.truncated)
+        self.assertEqual(100, len(increment.text.split('\n')) - 1)
+        self.assertEqual([], _unrecognised_records(increment.text))
+        again = reconstruct.tree_increment(*trees, max_lines=100)
+        self.assertEqual(fingerprint.fingerprint(increment.text), fingerprint.fingerprint(again.text))
