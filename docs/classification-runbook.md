@@ -407,13 +407,17 @@ are 424 of them.
 Two things blinding cannot hide, so do not read it as more than it is: a
 patch that touches `debian/changelog` or adds a patch file shows that
 text as diff content, and the diff is the thing you are judging. The
-leak is real and, on this queue, empty: 0 of 400 sampled pending items
-touch `debian/changelog` or `debian/copyright`, or add under
-`debian/patches/`. A carried patch *is* the content of
-`debian/patches/*`, so it targets upstream source and not packaging. The
-same 400 diffs were scanned for any filename at all as a control, which
-matched 2,640 with none left unmatched, so the zero measures the queue
-rather than a regex that never fires.
+leak is real but small: 0 of 400 pending items sampled from a queue of
+6,963 touch `debian/changelog` or `debian/copyright`, or add under
+`debian/patches/`, which bounds it at under a percent of the queue
+rather than showing there is none. A carried patch almost always
+targets upstream source and not packaging, which is why the sample came
+back empty. The same 400 diffs were scanned for any filename at all as
+a control, which found 2,640 filename matches with no diff left
+unmatched, so the zero measures the queue rather than a regex that
+never fires. The sampling method and the scan were not kept, so the
+figure cannot be re-run as it stands; re-measure with a seeded sample
+once intake restarts and the queue moves.
 
 **Your Sigstore identity becomes public.** Signing binds the decision to
 the OIDC identity you authenticated with — an email address — and that
