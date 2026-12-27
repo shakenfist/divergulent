@@ -125,11 +125,21 @@ phase's first commit.
    schema change.** The `observation` table holds `fingerprint, kind, detail,
    evidence, observed_by, rule_version, observed_at, superseded_at` and has no
    package or version column. That looks fatal and is not: a blob whose text
-   changed has a *different* fingerprint at each upload, so the fingerprint of
-   the to-side blob identifies the upload. An increment observation on that
-   fingerprint is unambiguous. Where two consecutive uploads share a blob
-   fingerprint there was no blob change to review, and the increment is not
-   recorded — which is the same answer the queue already gives.
+   changed has a *different* fingerprint from the upload before it, so within a
+   pair the fingerprint says which upload is meant. Where two consecutive
+   uploads share a blob fingerprint there was no blob change to review, and the
+   increment is not recorded — which is the same answer the queue already gives.
+
+   **Corrected by 4c: this is not an identity across a whole history.** A
+   revert restores an earlier blob exactly, so one fingerprint can be the
+   to-side of two uploads carrying different increments. Measured at two of 395
+   candidates — `nbd 1:3.26.1-4` reverting to `1:3.26.1-2`'s blob byte for
+   byte, and `ocrmypdf 6.2.4-1` to `6.2.2-2`'s — both reproduced by the
+   management session. The answer is to fail closed: a fingerprint already
+   carrying a different live increment is reported and left alone, never
+   superseded. Guessing which increment the key meant would make the ledger
+   wrong about one of them, and a package/version column on `observation` is a
+   schema change this phase ruled out.
 
 3. **The observation kind is `increment`.** The only kind in use today is
    `dangerous-construct` (`classify/rules.py:345`); the `heuristic` / `llm` /
@@ -265,12 +275,18 @@ concurrent steps would trip over.
    normalises a real stored upload's increment and gets a stable hash twice.
 5. `TreeDelta`'s fields are unchanged, and no existing function in
    `reconstruct.py` changed signature. Checked with
-   `git diff develop..HEAD -- divergulent/reconstruct.py`.
-6. No client-visible change: `git diff develop..HEAD` touches none of
+   `git diff $(git merge-base develop HEAD)..HEAD -- divergulent/reconstruct.py`,
+   against the merge base for the reason criterion 6 gives.
+6. No client-visible change: the branch touches none of
    `classify/classification_bundle.py`, `classify/export.py` or the
    `LEDGER_SCHEMA_VERSION`, `CATEGORY_ENUM_VERSION` and
    `NORMALISATION_VERSION` constants. Any hit is justified in the execution
-   notes or reverted.
+   notes or reverted. Ask this against the **merge base**, with
+   `git diff --name-only $(git merge-base develop HEAD)..HEAD`, and not
+   `develop..HEAD`: `develop` moves under a long-running branch, and the
+   two-dot form then reports another branch's merged work as though this one
+   had reverted it. It did so during this phase, naming four files the branch
+   never touched.
 7. A test asserts that a fingerprint carrying no `increment` observation
    produces the same reviewer-facing output as before the phase.
 8. Recording is idempotent: running 4c's tool twice over the same store
@@ -343,6 +359,49 @@ rows are genuine `dpkg-source` patch errors — `expected ^--- in line 2 of
 diff`, and a failing `patch` invocation — and are unaffected by which name a
 file is placed under. `icewm` separately carries four `fetch-failed: no file
 list` rows, which a resume would retry because that prefix is transient.
+
+**4c found the phase's yield is 393 observations, not 1,272.** Of 3,950 pairs,
+1,272 are measured deltas with a non-zero change, and they divide as: 393
+recorded, **764 with no blob on one side**, 106 sharing a blob fingerprint, 7
+carrying several blobs, 2 conflicting. The reasons sum to 3,950 exactly against
+the store, and the tool exits non-zero if they ever fail to. The 764 is the
+figure worth carrying forward: the census identified these 154 packages as
+collapsed-blob at *one* version in a June 2026 corpus snapshot, and their older
+uploads predate the collapse — `ilisp`, for one, is `Format: 1.0` throughout
+and ships a `.diff.gz` with no `debian/patches/` at all. An increment can only
+be keyed where the blob exists on both sides, so the reviewable population is
+smaller than the measured one by a factor of three.
+
+The 106 same-blob skips sit 2.8% under the survey's measured 109, inside
+criterion 10's 10%.
+
+**Decision 2 was corrected at source rather than defended.** 4c found two pairs
+whose to-side blob fingerprint already belonged to an earlier upload, and the
+management session reproduced both: `nbd 1:3.26.1-4` restores `1:3.26.1-2`'s
+blob byte for byte, 5,869 bytes to the same digest, with `-3` in between
+changing it. The same shape in `ocrmypdf 6.2.4-1` against `6.2.2-2`. The
+fingerprint therefore distinguishes the uploads of a pair but is not an
+identity across a history. The code fails closed — a fingerprint already
+carrying a different live increment is reported and left standing, never
+superseded — and the claim is now stated that way in `classify/increment.py`,
+in decision 2, and in the master plan's settled open question.
+
+**Evidence volume, measured before anything was written for real.** 393
+observations carry 8,742,996 bytes, the largest being 249,752 for `djview4
+4.8-1..4.8-2` where the 5,000-line ceiling binds. All share one `observed_at`,
+so `classify/export.py` would shard them into a single ISO week — the bucket
+that observation traffic already forced down from a month. 8.3 MiB in one
+shard is the cost, and it is the reason the ceiling exists.
+
+**The real ledger was never opened.** `divergulent-reviews/corpus/ledger.sqlite`
+is 450 MB of shared curation state, and another session was working in that
+tree while this step ran — an adjudication server out of
+`divergulent-wt-truncation-header`, with three corpus databases written minutes
+earlier. 4c's step therefore ran only against throwaway ledgers in the session
+scratchpad, and criterion 8's two-run idempotence check was demonstrated there:
+393 rows before and after the second run, 0 superseded, 393 distinct
+fingerprints. That satisfies what the criterion tests, which is idempotence,
+without writing to state this phase does not own.
 
 **A strictness change kept deliberately.** 4a now validates every location of
 a hash rather than only the first, so a malformed later location fails the

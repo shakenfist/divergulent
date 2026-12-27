@@ -381,8 +381,10 @@ independent of this plan.
   hash)` — did not describe the schema. An increment is recorded as an
   `observation`, which `divergulent/classify/record.py:9-14` already separates
   from a verdict, so verdict precedence is not reachable from it. It is keyed
-  on the to-side upload's blob fingerprint, which is unique per upload
-  precisely because the blob changed.
+  on the to-side upload's blob fingerprint, which distinguishes the uploads of
+  a pair precisely because the blob changed between them — though not every
+  upload of a whole history, since a revert restores an earlier blob exactly.
+  Phase 4 measured that at two of 395 candidates and fails closed on it.
 - **How many uploads back is worth crawling?** The full history of a 25-year
   package is many versions. A window (the current release's uploads, or the last
   N) may be enough to establish a baseline, and is much cheaper.
