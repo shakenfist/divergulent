@@ -474,6 +474,14 @@ the change under review and to the findings you report about it:
   in shakenfist/development.
 <!-- shared-block-end -->
 
+**In this project:** the wave 1 and wave 2 sweeps are greps, and a
+clean result from one is a negative result that owes a positive
+control: show the pattern matching a line known to be present before
+reporting the sweep clean. Corpus figures asserted in `docs/` (for
+example `docs/status.md` and `docs/deterministic-rules.md`) are the
+count-reconciliation case: record the command that reproduces each
+figure from committed evidence.
+
 Report findings as a bullet list grouped by file.
 
 ### 2c. Documentation review
