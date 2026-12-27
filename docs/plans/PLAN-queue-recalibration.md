@@ -190,9 +190,19 @@ unblocks this phase. That plan owns `risk.py`'s prompt and cap,
 `risk_user_message`, `diff_body` and `cap_diff`; this plan touches none
 of them. Its sampling and adjudication tooling
 (`tools/risk-framing/sample.py`, `adjudicate.py`) and its blind
-labelling UI are built for both axes, and this phase adopts them with
-an axis config rather than building a second harness. This axis has one
-question and six choices.
+labelling UI are built for both axes, and this phase reuses them rather
+than building a second harness. This axis has one question and six
+choices.
+
+Reuse means a separate label file, not a shared one. `PROMPTS` is
+`AXES + (CONFIDENCE,)` (`adjudicate.py:123`), and it drives
+`answers_from`, which rejects any value outside `axis.values`, and
+`ask_item`, which collects one answer per axis, so the record
+`build_record` writes carries one key per axis. Substituting this axis
+set therefore changes the schema of the file the labels land in, and
+not only the questions asked. Pooling both sets in one file would need
+the axis set recorded per adjudication; the fingerprint already joins
+them across two files, so leave that unbuilt until something needs it.
 
 10. Label blind, both arms, weighted. Pin the arm assignment from a
     snapshot taken before labelling, because the rows move, and keep
@@ -214,6 +224,12 @@ This phase rewrites verdicts, so it stops at the measurement gate.
 15. The backlog will grow when intake restarts. That is correct, and
     it is the point: a queue that was not growing because nothing was
     arriving was not a filter that was working.
+15a. Re-measure the blind-review leak (`docs/classification-runbook.md`)
+    with a seeded sample over the moved queue, stratified by priority
+    band as `tools/risk-framing/sample.py` does (adapt it: it samples
+    corpus fingerprints, not queue rows). Include a planted
+    `debian/changelog`-touching diff and assert the scan flags it, then
+    update the runbook figure.
 
 ### Phase 4 -- push audit
 
