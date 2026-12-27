@@ -12,6 +12,7 @@ helper posts the way the UI's own forms do (same-origin, token in the cookie and
 the form); ``CsrfGuardTestCase`` is the negative half of that.
 """
 import io
+import json
 import os
 import re
 import sqlite3
@@ -110,8 +111,15 @@ def _seed_generated(conn, fingerprint, patch_text):
 class ReviewWebFixture:
     """A synthetic corpus + ledger + a Flask test client over them."""
 
+    def _human(self, conn, fp_hex):
+        return [r for r in ledger_mod.decisions_for(conn, fp_hex) if r['kind'] == 'human']
+
     def _client(self, *, extra_items=(), signer=None, clock=None, patch=None,
-                port=review_web.DEFAULT_PORT):
+                port=review_web.DEFAULT_PORT, blind=False):
+        # blind=False by default: this fixture's cases assert the ANCHORED page --
+        # the draft column, the chips, the pre-checked accept radio -- which is
+        # still reachable with `web --anchored`.  Production defaults to blind;
+        # BlindReviewTestCase covers that, and passes blind=True explicitly.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         corpus_dir = tmp.name
@@ -138,7 +146,7 @@ class ReviewWebFixture:
 
         app = review_web.create_app(
             conn, corpus_dir, index_path, fetch=_fetch, signer=signer,
-            clock=(clock or (lambda: WHEN)), port=port)
+            clock=(clock or (lambda: WHEN)), port=port, blind=blind)
         app.testing = True
         self.app = app
         self.csrf = app.config[review_web.CSRF_CONFIG_KEY]
@@ -341,9 +349,6 @@ class ReviewPageTestCase(ReviewWebFixture, testtools.TestCase):
 
 
 class VerdictPostTestCase(ReviewWebFixture, testtools.TestCase):
-
-    def _human(self, conn, fp_hex):
-        return [r for r in ledger_mod.decisions_for(conn, fp_hex) if r['kind'] == 'human']
 
     def test_accept_records_signed_decision_and_dequeues(self):
         signer, seen = _recording_signer()
@@ -609,9 +614,6 @@ class CsrfGuardTestCase(ReviewWebFixture, testtools.TestCase):
         signer, seen = _recording_signer()
         client, conn, fp_hex = self._client(signer=signer)
         return client, conn, fp_hex, seen
-
-    def _human(self, conn, fp_hex):
-        return [r for r in ledger_mod.decisions_for(conn, fp_hex) if r['kind'] == 'human']
 
     def test_a_forged_verdict_is_refused_and_records_nothing(self):
         for label, forgery in self.FORGERIES:
@@ -1383,3 +1385,175 @@ class NotesWebTestCase(ReviewWebFixture, testtools.TestCase):
         body = client.get('/').get_data(as_text=True)
         self.assertIn('note-badge', body)
         self.assertIn('2 note(s)', body)
+
+
+class BlindReviewTestCase(ReviewWebFixture, testtools.TestCase):
+    """The production default: nothing naming the drafted category reaches the page
+    until a verdict is recorded.
+
+    Asserted against the fixture's real fingerprint, which HAS a live draft
+    (``bugfix``), a draft reasoning and -- once :meth:`_leak_the_reason` runs -- a
+    routing reason that states the drafted category.  Blinding a page with nothing
+    to leak would prove nothing.  Note ``bugfix`` itself is a legitimate string on
+    the page: it is one of the category radios.  What must be absent is the draft's
+    PRESENTATION, so these assert on the labels and the reasoning, not the word.
+    """
+
+    # The real clause that names the draft outright, as triage.py emits it.
+    LEAKY_REASON = ("claim/content mismatch: author claims 'documentation' "
+                    "but content reads 'bugfix'")
+
+    def _shown(self, body):
+        """The page minus its stylesheet and scripts -- what the page SAYS.
+
+        The stylesheet names badge classes ('risk', 'reach', 'claim', 'gen') the
+        page may not render, and the keyboard handler contains 'pick.checked =
+        true'.  Asserting over them gives false positives in both directions, which
+        is how a blinding assertion comes to be believed when it is measuring CSS.
+        """
+        return re.sub(r'<(style|script)>.*?</\1>', '', body, flags=re.S)
+
+    def _leak_the_reason(self, conn, fp_hex):
+        conn.execute('UPDATE review_queue SET reason = ? WHERE fingerprint = ?',
+                     (self.LEAKY_REASON, fp_hex))
+        conn.commit()
+
+    def test_worklist_names_no_draft_category_or_reason(self):
+        client, conn, fp_hex = self._client(blind=True)
+        self._leak_the_reason(conn, fp_hex)
+        body = self._shown(client.get('/').get_data(as_text=True))
+        self.assertNotIn('content reads', body)       # the leaky reason clause
+        self.assertNotIn('<th>draft</th>', body)
+        self.assertNotIn('<th>reason</th>', body)
+        self.assertIn(fp_hex[:16], body)              # still listed and reachable
+
+    def test_review_page_withholds_the_draft_its_reasoning_and_the_reason(self):
+        client, conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        self._leak_the_reason(conn, fp_hex)
+        body = self._shown(client.get('/review/' + fp_hex).get_data(as_text=True))
+        self.assertNotIn('LLM draft', body)
+        self.assertNotIn('LLM reasoning', body)
+        self.assertNotIn('enlarges a buffer', body)   # the draft reasoning itself
+        self.assertNotIn('content reads', body)
+        self.assertNotIn('routed to review because', body)
+        self.assertIn('withheld until you record a verdict', body)
+
+    def test_the_verdict_form_offers_no_accept_and_nothing_pre_checked(self):
+        client, _conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        body = self._shown(client.get('/review/' + fp_hex).get_data(as_text=True))
+        self.assertNotIn('value="accept"', body)
+        # No radio arrives pre-selected: a checked default IS an answer, which is
+        # the same anchor as the accept choice wearing a different hat.  Matched on
+        # the rendered attribute, not the bare word -- the keyboard handler's
+        # 'pick.checked = true' is script, not a default.
+        self.assertNotIn(' checked>', body)
+        self.assertIn('value="bugfix"', body)         # the categories are still offered
+
+    def test_a_forged_accept_post_is_refused_and_records_nothing(self):
+        # The blinding is not cosmetic: a hand-made POST cannot take the draft.
+        client, conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        response = self._post(client, '/review/' + fp_hex, {'choice': 'accept'})
+        self.assertEqual(400, response.status_code)
+        self.assertEqual([], self._human(conn, fp_hex))
+
+    def test_a_recorded_verdict_says_it_was_blind(self):
+        client, conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        self._post(client, '/review/' + fp_hex, {'choice': 'packaging'})
+        evidence = json.loads(self._human(conn, fp_hex)[0]['evidence'])
+        self.assertEqual(review_mod.METHODOLOGY_BLIND, evidence['review_methodology'])
+
+    def test_an_anchored_verdict_says_so(self):
+        client, conn, fp_hex = self._client(blind=False, signer=_recording_signer()[0])
+        self._post(client, '/review/' + fp_hex, {'choice': 'accept'})
+        evidence = json.loads(self._human(conn, fp_hex)[0]['evidence'])
+        self.assertEqual(review_mod.METHODOLOGY_ANCHORED, evidence['review_methodology'])
+
+    # The author's DEP-3 claim is withheld too.  The sentinel is the fixture
+    # patch's real Description, which lives in the header and NOT in the diff:
+    # triage.diff_body cuts at the first diff marker, so withholding the block
+    # genuinely removes it from the page rather than merely unformatting it.
+    CLAIM_SENTINEL = 'enlarge the read buffer to avoid truncation'
+
+    def test_review_page_withholds_the_author_claim(self):
+        client, _conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        body = self._shown(client.get('/review/' + fp_hex).get_data(as_text=True))
+        self.assertNotIn('What the author claims', body)
+        self.assertNotIn(self.CLAIM_SENTINEL, body)
+        self.assertNotIn('claimed category', body)
+        self.assertIn("DEP-3 claim is withheld", body)
+
+    def test_the_claim_is_absent_from_the_diff_not_merely_from_the_block(self):
+        """The blinding is real, not cosmetic.
+
+        If the DEP-3 header rode along in the rendered diff this would be theatre,
+        so assert the sentinel is gone from the WHOLE page while the diff itself
+        still renders -- the same class of check as the peer's vacuity trap.
+        """
+        client, _conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        body = self._shown(client.get('/review/' + fp_hex).get_data(as_text=True))
+        self.assertNotIn(self.CLAIM_SENTINEL, body)
+        self.assertIn('char buf', body)               # the diff is on the page
+
+    def test_the_reveal_shows_the_draft_and_the_claim_after_the_verdict(self):
+        client, conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        self._leak_the_reason(conn, fp_hex)
+        response = self._post(client, '/review/' + fp_hex, {'choice': 'packaging'})
+        body = self._shown(response.get_data(as_text=True))
+        self.assertEqual(200, response.status_code)
+        self.assertIn('Recorded', body)
+        self.assertIn('LLM draft was', body)
+        self.assertIn('enlarges a buffer', body)      # the withheld draft reasoning
+        self.assertIn(self.CLAIM_SENTINEL, body)      # the withheld claim
+        self.assertIn('content reads', body)          # the withheld routing reason
+        self.assertIn('differs', body)                # bugfix draft vs packaging verdict
+
+    def test_the_reveal_only_follows_a_recorded_verdict(self):
+        # A rejected choice must not reveal anything: the 400 page is the form again.
+        client, _conn, fp_hex = self._client(blind=True, signer=_recording_signer()[0])
+        response = self._post(client, '/review/' + fp_hex, {'choice': 'accept'})
+        body = self._shown(response.get_data(as_text=True))
+        self.assertEqual(400, response.status_code)
+        self.assertNotIn('LLM draft was', body)
+        self.assertNotIn(self.CLAIM_SENTINEL, body)
+
+    def test_the_category_filter_is_ignored_not_merely_unlinked(self):
+        # A bookmarked '?category=' URL outlives the chips, and which items such a
+        # worklist returns reveals their drafts as plainly as a column would.
+        client, _conn, fp_hex = self._client(blind=True, extra_items=(
+            {'fingerprint': 'd' * 64, 'draft_category': 'security', 'priority': 8},))
+        body = client.get('/?category=security').get_data(as_text=True)
+        self.assertIn(fp_hex[:16], body)   # the bugfix-drafted item is NOT filtered out
+        self.assertIn('d' * 16, body)
+
+
+class BlindingPositiveControlTestCase(ReviewWebFixture, testtools.TestCase):
+    """The control BlindReviewTestCase needs to mean anything.
+
+    A blinding test is the one place where passing proves least: it passes just as
+    happily against a page that had nothing to hide.  This asserts the same strings
+    ARE rendered with ``blind=False``, so their absence under ``blind=True`` is the
+    blinding doing work rather than the fixture failing to seed.
+    """
+
+    def test_the_anchored_page_shows_everything_the_blind_page_withholds(self):
+        client, conn, fp_hex = self._client(blind=False, signer=_recording_signer()[0])
+        conn.execute('UPDATE review_queue SET reason = ? WHERE fingerprint = ?',
+                     (BlindReviewTestCase.LEAKY_REASON, fp_hex))
+        conn.commit()
+        body = client.get('/review/' + fp_hex).get_data(as_text=True)
+        self.assertIn('LLM draft', body)
+        self.assertIn('enlarges a buffer', body)      # the draft REASONING
+        self.assertIn('content reads', body)
+        self.assertIn('routed to review because', body)
+        self.assertIn('value="accept"', body)
+        self.assertIn(' checked>', body)
+
+    def test_the_anchored_worklist_shows_the_draft_column_and_reason(self):
+        client, conn, fp_hex = self._client(blind=False)
+        conn.execute('UPDATE review_queue SET reason = ? WHERE fingerprint = ?',
+                     (BlindReviewTestCase.LEAKY_REASON, fp_hex))
+        conn.commit()
+        body = client.get('/').get_data(as_text=True)
+        self.assertIn('<th>draft</th>', body)
+        self.assertIn('<th>reason</th>', body)
+        self.assertIn('content reads', body)

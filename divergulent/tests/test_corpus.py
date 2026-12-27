@@ -276,3 +276,68 @@ class EndToEndExtractTestCase(testtools.TestCase):
         shas = {row['patch_name']: row['raw_sha256'] for row in patch_rows}
         self.assertEqual(body_sha256(PATCH_A), shas['first.patch'])
         self.assertEqual(body_sha256(PATCH_B), shas['second.patch'])
+
+
+class _FakeBundle:
+    def __init__(self, divergence):
+        self.divergence = divergence
+
+
+class CoverageTestCase(testtools.TestCase):
+    """What the status screen reports, and what it must not over-report."""
+
+    def _corpus(self, rows):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with open(os.path.join(tmp.name, 'packages.jsonl'), 'w', encoding='utf-8') as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + '\n')
+        return tmp.name
+
+    def _coverage(self, divergence, rows):
+        corpus_dir = self._corpus(rows)
+        import unittest.mock as mock
+        with mock.patch('divergulent.bundle.load', return_value=_FakeBundle(divergence)):
+            return corpus.coverage('/ignored-bundle-path', corpus_dir)
+
+    def test_counts_only_what_the_bundle_still_asks_for(self):
+        """The manifest is append-only, so a retired version must not pad the count.
+
+        Counting manifest rows would report 2 of 2 crawled here and hide the gap --
+        the corpus holds an OLD version of 'b' and has never seen the current one.
+        """
+        cov = self._coverage(
+            {'a': {'state': 'patched', 'version': '1'},
+             'b': {'state': 'patched', 'version': '2'}},
+            [{'source_package': 'a', 'version': '1', 'error': None},
+             {'source_package': 'b', 'version': '1', 'error': None}])
+        self.assertEqual(2, cov.total)
+        self.assertEqual(1, cov.crawled)
+        self.assertEqual(1, cov.missing)
+        self.assertFalse(cov.complete)
+
+    def test_unpatched_packages_are_not_work(self):
+        cov = self._coverage(
+            {'a': {'state': 'patched', 'version': '1'},
+             'c': {'state': 'clean', 'version': '9'}},
+            [{'source_package': 'a', 'version': '1', 'error': None}])
+        self.assertEqual(1, cov.total)
+        self.assertTrue(cov.complete)
+
+    def test_a_transient_failure_still_counts_as_work(self):
+        # _read_done excludes retryable failures, so they must show as uncrawled
+        # rather than silently settling -- the same rule build_corpus resumes by.
+        # The prefix is load-bearing: _is_transient_failure matches
+        # _TRANSIENT_ERROR_PREFIXES, not any error-shaped string.
+        cov = self._coverage(
+            {'a': {'state': 'patched', 'version': '1'}},
+            [{'source_package': 'a', 'version': '1', 'error': 'fetch-failed: timed out'}])
+        self.assertEqual(1, cov.missing)
+
+    def test_a_permanent_failure_is_settled_not_pending(self):
+        # The mirror image: a package that cannot be fetched at all is done being
+        # tried, so it must NOT nag forever on the status screen.
+        cov = self._coverage(
+            {'a': {'state': 'patched', 'version': '1'}},
+            [{'source_package': 'a', 'version': '1', 'error': 'not-in-archive'}])
+        self.assertEqual(0, cov.missing)

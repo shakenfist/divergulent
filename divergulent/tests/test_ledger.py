@@ -162,6 +162,63 @@ class ResolveSettledReviewItemsTestCase(LedgerFixture, testtools.TestCase):
         pending = {r['fingerprint'] for r in ledger.pending_review_items(conn)}
         self.assertEqual({residue}, pending)
 
+    def _enqueued_then_drafted(self, conn, fingerprint, *, verified):
+        """A fingerprint in the residue, enqueued by the LLM tier, later drafted."""
+        ledger.append_decision(
+            conn, fingerprint=fingerprint, category='unknown', confidence='low',
+            decided_by='substantive', rule_version=1, kind='heuristic',
+            evidence=None, decided_at='2026-06-14T00:00:00Z')
+        ledger.append_review_item(
+            conn, fingerprint=fingerprint, reason='verifier refuted the drafted category',
+            draft_category='packaging', draft_confidence='high',
+            enqueued_at='2026-06-14T00:00:00Z')
+        ledger.append_decision(
+            conn, fingerprint=fingerprint, category='packaging', confidence='high',
+            decided_by='llm-triage:test-model', rule_version=1, kind='llm',
+            evidence=None, decided_at='2026-06-14T12:00:00Z', verified=verified)
+
+    def test_clears_an_item_whose_llm_draft_was_later_verified(self):
+        # The bug this covers: a verified LLM verdict wins the fingerprint, but
+        # the item it enqueued earlier stayed pending forever.
+        from divergulent.classify import verdict as verdict_mod
+        conn, _path = self._ledger()
+        self._enqueued_then_drafted(conn, 'c' * 64, verified=1)
+        verdict_mod.rebuild_current_verdict(conn)
+
+        cleared = ledger.resolve_settled_review_items(conn, now='2026-06-15T00:00:00Z')
+        self.assertEqual(1, cleared)
+        self.assertEqual([], list(ledger.pending_review_items(conn)))
+
+    def test_keeps_an_item_whose_llm_draft_is_unverified(self):
+        # The guard on the fix: an unverified draft is an unreviewed guess and
+        # must not dequeue anything.  It also loses to the heuristic, so the
+        # winning verdict stays the substantive residue.
+        from divergulent.classify import verdict as verdict_mod
+        conn, _path = self._ledger()
+        fingerprint = 'd' * 64
+        self._enqueued_then_drafted(conn, fingerprint, verified=0)
+        verdict_mod.rebuild_current_verdict(conn)
+
+        cleared = ledger.resolve_settled_review_items(conn, now='2026-06-15T00:00:00Z')
+        self.assertEqual(0, cleared)
+        pending = {r['fingerprint'] for r in ledger.pending_review_items(conn)}
+        self.assertEqual({fingerprint}, pending)
+
+    def test_clears_an_item_already_ruled_on_by_a_human(self):
+        from divergulent.classify import verdict as verdict_mod
+        conn, _path = self._ledger()
+        fingerprint = 'e' * 64
+        self._enqueued_then_drafted(conn, fingerprint, verified=0)
+        ledger.append_decision(
+            conn, fingerprint=fingerprint, category='bugfix', confidence='high',
+            decided_by='human-review', rule_version=1, kind='human',
+            evidence=None, decided_at='2026-06-14T18:00:00Z')
+        verdict_mod.rebuild_current_verdict(conn)
+
+        cleared = ledger.resolve_settled_review_items(conn, now='2026-06-15T00:00:00Z')
+        self.assertEqual(1, cleared)
+        self.assertEqual([], list(ledger.pending_review_items(conn)))
+
 
 class EnumsTestCase(testtools.TestCase):
     """The kind/purity enums.  Precedence is ``verdict.decision_rank``'s job and

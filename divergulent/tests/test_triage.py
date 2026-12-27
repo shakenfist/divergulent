@@ -207,6 +207,30 @@ class TriageParsingTestCase(testtools.TestCase):
         verdict = triage(_patch_with_description(), call=call)
         self.assertEqual('low', verdict.confidence)
 
+    def test_brace_inside_reasoning_does_not_truncate_the_parse(self):
+        # The reasoning quotes patch text, so a brace inside the string is
+        # routine. A non-greedy regex ends the match at that brace and the
+        # object never parses, silently turning a real answer into 'unknown'.
+        call = _fake_call(_json_response(
+            category='packaging', reasoning='Quotes ${prefix} so make expands it.'))
+        verdict = triage(_patch_with_description(), call=call)
+        self.assertEqual('packaging', verdict.category)
+        self.assertEqual('high', verdict.confidence)
+
+    def test_empty_braces_inside_reasoning_do_not_truncate_the_parse(self):
+        call = _fake_call(_json_response(
+            category='bugfix', reasoning='Initialises the struct with {} at declaration.'))
+        verdict = triage(_patch_with_description(), call=call)
+        self.assertEqual('bugfix', verdict.category)
+
+    def test_prose_with_braces_before_the_object_is_skipped(self):
+        # A brace in the prose preamble is not the start of the object: each
+        # candidate '{' is tried in turn, not just the first.
+        wrapped = ('The diff touches ${DESTDIR} in the install rule.\n\n'
+                   + _json_response(category='packaging'))
+        verdict = triage(_patch_with_description(), call=_fake_call(wrapped))
+        self.assertEqual('packaging', verdict.category)
+
 
 # ---------------------------------------------------------------------------
 # triage -- out-of-enum coercion

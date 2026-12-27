@@ -31,6 +31,7 @@ Coverage:
     files -- and no tally line at all when there is no mark or no construct.
 """
 import contextlib
+import dataclasses
 import io
 import os
 import sqlite3
@@ -940,7 +941,7 @@ class FormatGeneratedSummaryTestCase(testtools.TestCase):
         self.assertEqual([], review._format_generated_summary(context, self.STATS))
 
 
-def _rendered_view(context, choice='defer'):
+def _rendered_view(context, choice='defer', blind=True):
     """The whole paged review view for ``context`` -- exactly what a reviewer sees.
 
     ``_interactive_ask`` pages through ``_page``, which falls back to a plain ``print``
@@ -952,7 +953,7 @@ def _rendered_view(context, choice='defer'):
     buffer = io.StringIO()
     try:
         with contextlib.redirect_stdout(buffer):
-            review._interactive_ask(context)
+            review._interactive_ask(context, blind=blind)
     finally:
         sys.stdin = original_stdin
     return buffer.getvalue()
@@ -1478,3 +1479,76 @@ class PackageDescriptionTestCase(testtools.TestCase):
     def test_missing_package_table_is_none(self):
         path = self._index([], with_table=False)
         self.assertIsNone(review._package_description(path, 'rman'))
+
+
+class BlindCutoverTestCase(testtools.TestCase):
+    """The cutover key dates absent-means-anchored for anyone re-deriving it."""
+
+    def _ledger(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        conn = ledger_mod.create_ledger(os.path.join(tmp.name, 'ledger.sqlite'))
+        self.addCleanup(conn.close)
+        return conn
+
+    def test_records_the_date_once_and_never_moves_it(self):
+        conn = self._ledger()
+        key = review.BLIND_SINCE_META_KEY
+        self.assertTrue(review.note_blind_cutover(conn, now='2026-12-26T00:00:00Z'))
+        self.assertEqual('2026-12-26T00:00:00Z', ledger_mod.meta(conn)[key])
+        # A later session must not re-stamp it: the boundary is historical.
+        self.assertFalse(review.note_blind_cutover(conn, now='2027-01-05T00:00:00Z'))
+        self.assertEqual('2026-12-26T00:00:00Z', ledger_mod.meta(conn)[key])
+
+
+class ClaimBlindingTestCase(testtools.TestCase):
+    """The author's DEP-3 claim is withheld from a blind review, and revealed after.
+
+    The claim is an anchor exactly where it matters most: a claim/content mismatch
+    is a third of the queue, and on those the question the pilot asks is whether a
+    human reading only the diff lands where the model did.
+    """
+
+    def _context(self):
+        return dataclasses.replace(
+            _context(packages=['reader']),
+            claim_category='documentation',
+            claim_description='quokka-claim-description',
+            claim_forwarded='no',
+            claim_date='2026-01-02',
+            claim_cves=('CVE-2031-90210',),
+            draft_category='bugfix', draft_confidence='high',
+            draft_reasoning='walrus-draft-reasoning',
+            reason="claim/content mismatch: author claims 'documentation'")
+
+    def _secrets(self):
+        # Sentinels and LABELS, never the bare category word: 'documentation' is a
+        # legitimate string on the page (it is one of the verdict choices), so
+        # asserting on it measures the prompt, not the claim.
+        return ('quokka-claim-description', 'CVE-2031-90210', '2026-01-02',
+                'author claim category', 'author says', 'author cites')
+
+    def test_the_blind_view_withholds_the_claim(self):
+        view = _rendered_view(self._context())
+        for secret in self._secrets():
+            self.assertNotIn(secret, view)
+        self.assertIn("DEP-3 claim is withheld", view)
+
+    def test_the_anchored_view_still_shows_it(self):
+        """The control: without this, the test above passes on an empty context."""
+        view = _rendered_view(self._context(), blind=False)
+        for secret in self._secrets():
+            self.assertIn(secret, view)
+
+    def test_the_reveal_prints_the_claim_and_names_a_disagreement(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            review.reveal_draft(
+                self._context(),
+                review.ReviewOutcome(fingerprint='f' * 64, recorded=True, deferred=False,
+                                     category='packaging', decision_id=1))
+        printed = buffer.getvalue()
+        for secret in self._secrets():
+            self.assertIn(secret, printed)
+        self.assertIn('walrus-draft-reasoning', printed)
+        self.assertIn("the author's claim (documentation) differs", printed)

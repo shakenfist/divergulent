@@ -172,11 +172,18 @@ def record_triage_result(conn, fingerprint, result, *, now, register=True,
 
     stats = TriageRecordStats(verified=verified)
 
-    if ledger_mod.live_decision_exists(
-            conn, fingerprint=fingerprint, decided_by=decided_by,
-            rule_version=rule_version):
+    # Verify-version aware, matching the driver's pre-call skip: if the driver
+    # re-ran this fingerprint because the adversarial pass was re-tuned, the
+    # recorder must write the new row rather than skip it and discard a paid call.
+    if already_triaged(conn, fingerprint, model=draft.model, prompt_version=rule_version,
+                       verify_prompt_version=result.verification.prompt_version):
         stats.decision_skipped = True
     else:
+        # Not already triaged, so any live row for this rule was verified by an older
+        # verify prompt: retire it to keep one live decision per rule identity.
+        ledger_mod.supersede_rule_decisions_for_fingerprint(
+            conn, fingerprint=fingerprint, decided_by=decided_by,
+            rule_version=rule_version, superseded_at=now, commit=False)
         ledger_mod.append_decision(
             conn, fingerprint=fingerprint, category=draft.category,
             confidence=draft.confidence, decided_by=decided_by,
@@ -242,8 +249,24 @@ def record_triage_to_human(conn, fingerprint, reason, *, now, model,
     return stats
 
 
-def triaged_fingerprints(conn, *, model, prompt_version=triage_mod.PROMPT_VERSION) -> set:
-    """Every fingerprint already triaged for this ``(model, prompt_version)``.
+# A triage pass is a function of both prompts, but a decision row carries one
+# integer version and that one is the draft's, as its category and confidence are.
+# The verification's version lives in the evidence, so the predicates below key on
+# both: the draft through the rule identity, the verify through json_extract.
+# Rows already in a ledger record it, so this needs no migration.
+_VERIFY_VERSION_PATH = '$.verification.prompt_version'
+
+# Done if the current verify prompt produced the verification, or if there is no
+# verification to be stale: a row with none is the ``record_triage_to_human``
+# bypass, and retrying it would re-spend a paid call the driver already gave up on.
+_VERIFY_VERSION_SQL = ('(NOT json_valid(evidence) OR json_extract(evidence, ?) IS NULL '
+                       ' OR json_extract(evidence, ?) = ?)')
+
+
+def triaged_fingerprints(conn, *, model, prompt_version=triage_mod.PROMPT_VERSION,
+                         verify_prompt_version=triage_mod.VERIFY_PROMPT_VERSION) -> set:
+    """Every fingerprint already triaged for this ``(model, prompt_version)`` pair
+    AND verified under ``verify_prompt_version``.
 
     One query, so the driver can filter the work-list BEFORE applying ``--limit``
     -- otherwise the limit is consumed re-scanning items already decided on a
@@ -252,18 +275,27 @@ def triaged_fingerprints(conn, *, model, prompt_version=triage_mod.PROMPT_VERSIO
     """
     rows = conn.execute(
         'SELECT DISTINCT fingerprint FROM decision '
-        'WHERE decided_by = ? AND rule_version = ? AND superseded_at IS NULL',
-        (_decided_by(model), prompt_version)).fetchall()
+        'WHERE decided_by = ? AND rule_version = ? AND superseded_at IS NULL '
+        '  AND ' + _VERIFY_VERSION_SQL,
+        (_decided_by(model), prompt_version,
+         _VERIFY_VERSION_PATH, _VERIFY_VERSION_PATH, verify_prompt_version)).fetchall()
     return {row[0] for row in rows}
 
 
-def already_triaged(conn, fingerprint, *, model, prompt_version=triage_mod.PROMPT_VERSION) -> bool:
-    """Whether ``fingerprint`` already has a live LLM decision for this model.
+def already_triaged(conn, fingerprint, *, model, prompt_version=triage_mod.PROMPT_VERSION,
+                    verify_prompt_version=triage_mod.VERIFY_PROMPT_VERSION) -> bool:
+    """Whether ``fingerprint`` already has a live LLM decision for this model,
+    drafted at ``prompt_version`` and verified at ``verify_prompt_version``.
 
     The driver checks this BEFORE calling the (slow, paid) model, so a resumed or
     re-run pass never re-triages a fingerprint that was already decided -- the
     idempotency that ``record_triage_result`` enforces at write time, lifted to
     skip the LLM call itself.
     """
-    return ledger_mod.live_decision_exists(
-        conn, fingerprint=fingerprint, decided_by=_decided_by(model), rule_version=prompt_version)
+    row = conn.execute(
+        'SELECT 1 FROM decision '
+        'WHERE fingerprint = ? AND decided_by = ? AND rule_version = ? '
+        '  AND superseded_at IS NULL AND ' + _VERIFY_VERSION_SQL + ' LIMIT 1',
+        (fingerprint, _decided_by(model), prompt_version,
+         _VERIFY_VERSION_PATH, _VERIFY_VERSION_PATH, verify_prompt_version)).fetchone()
+    return row is not None

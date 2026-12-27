@@ -84,6 +84,18 @@ DECIDED_BY = 'human-review'
 CHOICE_ACCEPT = 'accept'
 CHOICE_DEFER = 'defer'
 
+# How a human verdict was elicited, recorded in the decision's evidence so a
+# later calibration pass knows which regime produced the label.  ``anchored``
+# showed the drafted category (and offered ``accept``, which IS the draft) before
+# the reviewer answered, so agreement with the draft is an upper bound, not a
+# measurement.  ``blind`` withholds the draft until the verdict is recorded.
+# Decisions written before 2026-12 carry no marker at all and are ``anchored``;
+# they are signed, so they are not rewritten to say so.  ``meta`` dates the
+# cutover under ``human_review_blind_since``.
+METHODOLOGY_BLIND = 'blind'
+METHODOLOGY_ANCHORED = 'anchored'
+BLIND_SINCE_META_KEY = 'human_review_blind_since'
+
 # The sources.debian.org raw-content base.  We derive the per-file raw URL from
 # the same ``data/<area>/<prefix>/<pkg>/<version>/<path>`` layout the patches
 # adapter discovers (see ``sources.debian_patches``), reconstructed here for the
@@ -854,9 +866,14 @@ def build_review_context(conn: sqlite3.Connection, corpus_dir: str, index_path: 
 
 
 def record_review_verdict(conn: sqlite3.Connection, item: sqlite3.Row,
-                          context: ReviewContext, choice: str, *, signer, now
-                          ) -> ReviewOutcome:
+                          context: ReviewContext, choice: str, *, signer, now,
+                          methodology: str = METHODOLOGY_BLIND) -> ReviewOutcome:
     """Record the human ``choice`` for a queued item against its ``context``.
+
+    ``methodology`` says which regime elicited the verdict (see
+    :data:`METHODOLOGY_BLIND`); it is recorded in the evidence because a label
+    collected with the draft on screen measures agreement with the draft, not
+    accuracy, and a calibration pass must be able to tell the two apart.
 
     ``choice`` is the LLM draft's category (accept), an override category,
     ``'unknown'``, or ``'defer'``.  On a real verdict (anything but ``'defer'``):
@@ -903,6 +920,7 @@ def record_review_verdict(conn: sqlite3.Connection, item: sqlite3.Row,
         'claim_category': context.claim_category,
         'choice': choice,
         'queue_reason': context.reason,
+        'review_methodology': methodology,
     }, sort_keys=True)
 
     try:
@@ -939,7 +957,8 @@ def record_note(conn: sqlite3.Connection, fingerprint: str, body: str, *, signer
 
 
 def review_one(conn: sqlite3.Connection, corpus_dir: str, index_path: str,
-               item: sqlite3.Row, *, fetch, signer, ask, now) -> ReviewOutcome:
+               item: sqlite3.Row, *, fetch, signer, ask, now,
+               methodology: str = METHODOLOGY_BLIND, reveal=None) -> ReviewOutcome:
     """Review ONE pending item: gather context, ask the human, record the verdict.
 
     A thin composition of :func:`build_review_context` (gather), ``ask`` (decide),
@@ -954,7 +973,13 @@ def review_one(conn: sqlite3.Connection, corpus_dir: str, index_path: str,
     if context is None:
         return ReviewOutcome(item['fingerprint'], False, True, None, None)
     choice = ask(context)
-    return record_review_verdict(conn, item, context, choice, signer=signer, now=now)
+    outcome = record_review_verdict(conn, item, context, choice, signer=signer, now=now,
+                                    methodology=methodology)
+    # Strictly after the verdict is recorded: a reveal that could run before the
+    # answer exists is not a reveal, it is the anchor the blind regime removes.
+    if reveal is not None and outcome.recorded:
+        reveal(context, outcome)
+    return outcome
 
 
 def _draft_reasoning(draft: sqlite3.Row | None) -> str | None:
@@ -1365,14 +1390,93 @@ def _assignable_categories() -> tuple[str, ...]:
     return tuple(TRIAGE_CATEGORIES) + ('test',)
 
 
-def _interactive_ask(context: ReviewContext) -> str:
-    """The real interactive ``ask``: page the context + draft + claim, read stdin.
+def note_blind_cutover(conn: sqlite3.Connection, *, now: str) -> bool:
+    """Record, once, the date from which human review has been blind.
+
+    The 424 verdicts recorded before this carry no ``review_methodology`` and are
+    signed, so they are not rewritten to say they were anchored.  Absent-means-
+    anchored is therefore the only reading the data supports, and this key is what
+    dates the boundary for anyone re-deriving it later.  Written on the first blind
+    session and never moved; returns whether it wrote.
+    """
+    if BLIND_SINCE_META_KEY in ledger_mod.meta(conn):
+        return False
+    conn.execute('INSERT INTO meta (key, value) VALUES (?, ?)',
+                 (BLIND_SINCE_META_KEY, now))
+    conn.commit()
+    return True
+
+
+def _claim_lines(context: ReviewContext) -> list[str]:
+    """The author's DEP-3 story, as display lines.
+
+    Shared by the anchored pager view and the post-verdict reveal so the blind and
+    anchored paths cannot drift into showing different claims.
+    """
+    lines = ['author claim category: %s (forwarding: %s)' % (
+        context.claim_category, context.claim_forwarded)]
+    lines.append('author says last updated: %s' % (context.claim_date or 'no date in header'))
+    if context.claim_description:
+        lines.append('author says: %s' % context.claim_description)
+    if context.claim_bugs:
+        lines.append('author cites bugs: %s' % ', '.join(
+            '%s:%s' % (bug.tracker, bug.ref) for bug in context.claim_bugs))
+    if context.claim_cves:
+        lines.append('author cites CVEs: %s' % ', '.join(context.claim_cves))
+    return lines
+
+
+def reveal_draft(context: ReviewContext, outcome: ReviewOutcome) -> None:
+    """Print what was withheld during a blind review, once the verdict is in.
+
+    The reviewer still wants to know whether they and the model agreed -- that is
+    the interesting part -- they just must not know it while deciding.  Printed
+    after the verdict is recorded, so it cannot reach the answer.  Covers the
+    author's DEP-3 claim as well as the draft, and names a claim/verdict
+    disagreement explicitly: that case is what blinding the header exists to
+    measure, so it should not have to be spotted by eye.
+    """
+    if context.draft_category is None:
+        print('  (no LLM draft existed for this fingerprint)')
+    else:
+        agreement = 'agrees with you' if context.draft_category == outcome.category \
+            else 'differs: you said %s' % outcome.category
+        print('  LLM draft was %s (confidence %s) -- %s' % (
+            context.draft_category, context.draft_confidence, agreement))
+        if context.draft_reasoning:
+            print('  LLM reasoning: %s' % context.draft_reasoning)
+    for line in _claim_lines(context):
+        print('  %s' % line)
+    if context.claim_category and context.claim_category != outcome.category:
+        print("  the author's claim (%s) differs from your verdict (%s)" % (
+            context.claim_category, outcome.category))
+    if context.reason:
+        print('  routed to review because: %s' % context.reason)
+
+
+def _interactive_ask(context: ReviewContext, *, blind: bool = True) -> str:
+    """The real interactive ``ask``: page the context + claim, read stdin.
+
+    ``blind`` (the default) withholds everything that names or implies the drafted
+    category until the verdict is in: the draft line, its reasoning, the ``accept``
+    choice -- which IS the draft, so hiding the line alone would not blind
+    anything -- and the routing reason, because two of its clauses state the draft
+    outright (``content reads 'packaging'``, and ``a security draft is only ever a
+    candidate``, which is only ever emitted for a ``security`` draft).  All of it
+    is revealed by :func:`reveal_draft` once the answer is recorded, along with the
+    author's DEP-3 claim -- withheld for the same reason, since a third of the queue
+    is claim/content mismatch and the claim is the anchor that matters there.  This
+    puts the human on the same claim-blind footing as the LLM tiers, whose input
+    :func:`triage.diff_body` already cuts at the first diff marker.  Blinding the
+    header is real rather than cosmetic for that reason, with one irreducible
+    exception: a patch that touches ``debian/changelog`` or adds a patch file shows
+    that text as diff content, which is the diff and is legitimately reviewable.
 
     Pages the files-changed summary (largest first, so a huge patch's bulk is
     visible before scrolling begins, with any generated-claiming file tagged and
-    the mark's residue named under the totals), the diff IN CONTEXT, the LLM draft
-    (category + confidence + reasoning), the author's claim, and the routing
-    reason through ``$PAGER`` so a large diff is navigable, then reads the
+    the mark's residue named under the totals), the diff IN CONTEXT, and when not
+    blind the LLM draft (category + confidence + reasoning), the author's claim and
+    the routing reason, through ``$PAGER`` so a large diff is navigable, then reads the
     human's choice from stdin: accept the LLM draft,
     override to a named category (the full enum, including ``test``), or defer.
     The reading of stdin is confined here (the CLI entry); every other path takes
@@ -1382,19 +1486,18 @@ def _interactive_ask(context: ReviewContext) -> str:
 
     view = ['=' * 78, 'fingerprint: %s' % context.fingerprint]
     view.extend(_format_package_lines(context, limit=MAX_PACKAGES_SHOWN))
-    if context.reason:
+    if blind:
+        view.append('routed to review by the LLM tier; the reason and the draft are '
+                    'withheld until you have recorded a verdict')
+    elif context.reason:
         view.append('routed to review because: %s' % context.reason)
-    view.append('author claim category: %s (forwarding: %s)' % (
-        context.claim_category, context.claim_forwarded))
-    view.append('author says last updated: %s' % (context.claim_date or 'no date in header'))
-    if context.claim_description:
-        view.append('author says: %s' % context.claim_description)
-    if context.claim_bugs:
-        view.append('author cites bugs: %s' % ', '.join(
-            '%s:%s' % (bug.tracker, bug.ref) for bug in context.claim_bugs))
-    if context.claim_cves:
-        view.append('author cites CVEs: %s' % ', '.join(context.claim_cves))
-    if context.draft_category is not None:
+    if blind:
+        view.append("the author's DEP-3 claim is withheld too; judge the diff")
+    else:
+        view.extend(_claim_lines(context))
+    if blind:
+        pass
+    elif context.draft_category is not None:
         view.append('LLM draft: %s (confidence %s)' % (
             context.draft_category, context.draft_confidence))
         if context.draft_reasoning:
@@ -1415,13 +1518,15 @@ def _interactive_ask(context: ReviewContext) -> str:
     _page('\n'.join(view))
 
     options = []
-    if context.draft_category is not None:
+    if not blind and context.draft_category is not None:
         options.append('"accept" (take the LLM draft: %s)' % context.draft_category)
-    options.append('a category to override: %s' % ', '.join(categories))
+    options.append('a category: %s' % ', '.join(categories))
     options.append('"defer" (leave it for later)')
     print('Your verdict -- ' + '; '.join(options))
 
-    valid = set(categories) | {CHOICE_ACCEPT, CHOICE_DEFER}
+    valid = set(categories) | {CHOICE_DEFER}
+    if not blind:
+        valid.add(CHOICE_ACCEPT)
     while True:
         choice = input('verdict> ').strip()
         if choice in valid:
@@ -1449,6 +1554,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_review.add_argument('--index', default=None,
                           help='path to the sqlite fingerprint index (default: '
                                '<corpus_dir>/fingerprints.sqlite)')
+    p_review.add_argument(
+        '--anchored', action='store_true',
+        help='show the LLM draft (and offer "accept") BEFORE you answer, the pre-2026-12 '
+             'behaviour. Faster, but it measures your agreement with the draft rather '
+             'than your reading of the diff; the verdict records that it was anchored.')
     p_review.add_argument('--limit', type=int, default=DEFAULT_LIMIT,
                           help='max items to review this session (default: %d)' % DEFAULT_LIMIT)
     p_review.set_defaults(func=_cmd_review)
@@ -1488,11 +1598,14 @@ def _cmd_review(args) -> int:
     clock read -- up to ``--limit``, then rebuilds the current-verdict cache so a
     fresh human verdict tops the precedence immediately.
     """
+    import functools
     import os
 
     from divergulent.classify import verdict as verdict_mod
 
     index_path = args.index or os.path.join(args.corpus_dir, 'fingerprints.sqlite')
+    blind = not args.anchored
+    methodology = METHODOLOGY_ANCHORED if args.anchored else METHODOLOGY_BLIND
 
     fetch = _real_fetch()
     conn = ledger_mod.open_ledger(args.ledger)
@@ -1501,13 +1614,17 @@ def _cmd_review(args) -> int:
         # One signer for the whole session: it authenticates on the FIRST
         # signature (so an all-defer session never prompts) and reuses the token
         # for the rest, refreshing it if it expires while a diff is being read.
+        if blind:
+            note_blind_cutover(conn, now=_cli_now())
         signer = build_sigstore_signer() if pending[:args.limit] else None
         reviewed = deferred = 0
         for item in pending[:args.limit]:
             outcome = review_one(
                 conn, args.corpus_dir, index_path, item,
-                fetch=fetch, signer=signer, ask=_interactive_ask,
-                now=_cli_now())
+                fetch=fetch, signer=signer,
+                ask=functools.partial(_interactive_ask, blind=blind),
+                now=_cli_now(), methodology=methodology,
+                reveal=reveal_draft if blind else None)
             if outcome.recorded:
                 reviewed += 1
                 print('recorded human verdict %s for %s (signed by %s)' % (

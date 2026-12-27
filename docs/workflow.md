@@ -230,6 +230,24 @@ re-queues its fingerprints. That is the ledger module's own CLI, not a
 operator runs it, the guarantee holds for rows written from version 2
 onward, not retrospectively.
 
+For the `security` subset alone there is a targeted alternative:
+`divergulent-classify reroute <ledger> <corpus-dir> --requeue-security`
+appends an unverified decision for each auto-settled `security` verdict a
+human has not decided and queues it for confirmation, without
+re-triaging anything. It makes no model calls and is idempotent. Re-queued
+items enter at priority 0, so run `risk` afterwards for them to be
+ordered with the rest.
+
+`reroute` without that flag re-parses each stored raw LLM response with
+the current parser and appends a corrected decision only where the
+re-read verification or category differs from what the ledger holds
+(`--dry-run` reports without writing; `--no-claim` skips the claim rule,
+which is faster but can settle rows the driver would have queued). The
+`corpus` verb crawls the archive from the dispatcher, and `status`
+reports coverage against it. Human review is blind by default in both
+front-ends: the draft category and reason are withheld, `accept` is not
+offered, and the cutover date is recorded as `review_methodology`.
+
 That command is blunter than the problem it solves, and knowing how much
 blunter is the point. `supersede` keys on `(rule_id, version)` alone, so
 it retires **every** live decision that rule wrote at version 1 — the

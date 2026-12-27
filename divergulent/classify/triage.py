@@ -44,7 +44,6 @@ import argparse
 import datetime
 import json
 import os
-import re
 import sqlite3
 import subprocess
 import sys
@@ -71,9 +70,13 @@ from divergulent.classify.usage import Usage  # noqa: F401
 #    keep outranking the deterministic tiers, unreachable by any re-run.
 PROMPT_VERSION = 2
 
-# The verification prompt is versioned independently of the triage prompt: the
-# adversarial pass can be re-tuned without re-triaging, and the ledger keys on
-# both, so a verify-prompt bump supersedes the verification but not the draft.
+# The verification prompt is versioned independently of the triage prompt so the
+# adversarial pass can be re-tuned on its own.  A decision row carries only the
+# DRAFT's version as its integer ``rule_version``; this one is recorded in the
+# evidence, and ``triage_record``'s already-triaged predicates read it from there,
+# so a bump here does re-run the affected rows.  It did not until 2026-12: the
+# predicates keyed on the draft version alone, which silently made every
+# verify-prompt experiment a no-op unless PROMPT_VERSION was bumped as well.
 VERIFY_PROMPT_VERSION = 1
 
 # A capable, cost-conscious default for a large (~43k) residue: Sonnet triages
@@ -89,10 +92,11 @@ TRIAGE_CATEGORIES = ('packaging', 'documentation', 'bugfix', 'security', 'featur
 
 _CONFIDENCES = ('high', 'medium', 'low')
 
-# Extract the first JSON object from a model response that may be wrapped in
-# prose or a ```json code fence. Non-greedy, brace-balanced enough for the flat
-# object the prompt asks for.
-_JSON_OBJECT_RE = re.compile(r'\{.*?\}', re.DOTALL)
+# Decoder for the first JSON object in a model response that may be wrapped in
+# prose or a ```json code fence. A regex cannot do this: the reasoning field
+# quotes patch text, so a brace inside the string (``${prefix}``, ``{}``) ends a
+# non-greedy match early and the object never parses.
+_JSON_DECODER = json.JSONDecoder()
 
 
 # ---------------------------------------------------------------------------
@@ -256,22 +260,25 @@ def triage_user_message(diff_body: str) -> str:
 def _first_json_object(text: str) -> dict | None:
     """Extract and parse the first ``{...}`` JSON object from a model response.
 
-    Robust to a response wrapped in ```json fences or surrounded by prose: the
-    first brace-delimited object is parsed. Returns ``None`` when there is no
-    JSON object, it does not parse, or it is not an object -- the callers each
-    decide what their own safe degradation is (``triage`` -> ``unknown``;
-    ``verify`` -> ``agrees=False``).
+    Robust to a response wrapped in ```json fences or surrounded by prose, and
+    to braces inside string values: each ``{`` is tried in turn as the start of
+    an object, so a ``${prefix}`` quoted in ``reasoning`` no longer truncates the
+    parse. Returns ``None`` when there is no JSON object, none of them parse, or
+    the first that parses is not an object -- the callers each decide what their
+    own safe degradation is (``triage`` -> ``unknown``; ``verify`` ->
+    ``agrees=False``; ``risk`` -> ``elevated``).
     """
-    match = _JSON_OBJECT_RE.search(text)
-    if match is None:
+    if not isinstance(text, str):
         return None
-    try:
-        data = json.loads(match.group(0))
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    return data
+    index = text.find('{')
+    while index != -1:
+        try:
+            data, _ = _JSON_DECODER.raw_decode(text, index)
+        except ValueError:
+            index = text.find('{', index + 1)
+            continue
+        return data if isinstance(data, dict) else None
+    return None
 
 
 def _parse_response(text: str) -> tuple[str, str, str]:
@@ -575,6 +582,43 @@ class TriageResult:
     summed for the driver's per-run cost/cache telemetry."""
 
 
+def route_draft(draft_category: str, draft_confidence: str, agrees: bool,
+                verification_confidence: str, *, claim_category: str | None = None,
+                has_dangerous_construct: bool = False) -> tuple[str, str]:
+    """The routing rules alone: ``(routing, reason)``, no model call.
+
+    Separated from :func:`triage_and_verify` so a decision can be re-routed from
+    STORED evidence -- the repair pass for responses the old truncating parser
+    dropped re-reads the recorded raw responses and must reach exactly the routing
+    a correct first run would have, which a second copy of these rules could not
+    guarantee.  ``reason`` is ``''`` when the routing is ``'verified'``.
+    """
+    reasons: list[str] = []
+
+    if not agrees:
+        reasons.append('verifier refuted the drafted category')
+    if draft_confidence == 'low':
+        reasons.append('draft confidence is low')
+    if verification_confidence == 'low':
+        reasons.append('verification confidence is low')
+    if (claim_category is not None and claim_category != 'unknown'
+            and claim_category != draft_category):
+        reasons.append(
+            'claim/content mismatch: author claims %r but content reads %r'
+            % (claim_category, draft_category))
+    if has_dangerous_construct:
+        reasons.append('a dangerous-construct observation is present')
+    if draft_category == 'security':
+        # The LLM never finalises a security call, however clean the verification:
+        # a security verdict is expensive to be wrong about in either direction,
+        # so it is only ever a candidate for human confirmation in review.py.
+        reasons.append('a security draft is only ever a candidate for human confirmation')
+
+    if reasons:
+        return 'needs_human', '; '.join(reasons)
+    return 'verified', ''
+
+
 def triage_and_verify(patch_text: str, *, call, claim_category: str | None = None,
                       has_dangerous_construct: bool = False,
                       model: str = DEFAULT_MODEL,
@@ -612,33 +656,15 @@ def triage_and_verify(patch_text: str, *, call, claim_category: str | None = Non
     verification = verify(patch_text, draft.category, call=call, model=model,
                           mark_files=mark_files)
 
-    reasons: list[str] = []
-
-    if not verification.agrees:
-        reasons.append('verifier refuted the drafted category')
-    if draft.confidence == 'low':
-        reasons.append('draft confidence is low')
-    if verification.confidence == 'low':
-        reasons.append('verification confidence is low')
-    if (claim_category is not None and claim_category != 'unknown'
-            and claim_category != draft.category):
-        reasons.append(
-            'claim/content mismatch: author claims %r but content reads %r'
-            % (claim_category, draft.category))
-    if has_dangerous_construct:
-        reasons.append('a dangerous-construct observation is present')
-    if draft.category == 'security':
-        # The LLM never finalises a security call, however clean the verification:
-        # a security verdict is expensive to be wrong about in either direction,
-        # so it is only ever a candidate for human confirmation in review.py.
-        reasons.append('a security draft is only ever a candidate for human confirmation')
-
+    routing, reason = route_draft(
+        draft.category, draft.confidence, verification.agrees, verification.confidence,
+        claim_category=claim_category, has_dangerous_construct=has_dangerous_construct)
     usage = draft.usage + verification.usage
 
-    if reasons:
+    if routing == 'needs_human':
         return TriageResult(
             draft=draft, verification=verification,
-            routing='needs_human', reason='; '.join(reasons), usage=usage)
+            routing='needs_human', reason=reason, usage=usage)
 
     return TriageResult(
         draft=draft, verification=verification, routing='verified',

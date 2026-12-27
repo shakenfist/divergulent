@@ -17,6 +17,7 @@ Coverage:
 """
 import json
 import os
+import dataclasses
 import tempfile
 
 import testtools
@@ -184,3 +185,60 @@ class IdempotencyTestCase(TriageRecordFixture, testtools.TestCase):
         self.assertEqual(1, items)
         # The original timestamp survives (nothing re-stamped).
         self.assertEqual(WHEN, ledger_mod.live_decisions(conn)[0]['decided_at'])
+
+
+class VerifyVersionIdentityTestCase(TriageRecordFixture, testtools.TestCase):
+    """A verify-prompt bump must re-run the rows it would now judge differently.
+
+    The draft's version is the row's integer ``rule_version``; the verification's
+    lives in the evidence.  Keying the already-triaged predicates on the draft
+    alone made every verify-prompt experiment a silent no-op.
+    """
+
+    def test_same_verify_version_counts_as_triaged(self):
+        conn = self._ledger()
+        triage_record.record_triage_result(conn, 'fp1', _verified_result(), now=WHEN)
+        self.assertTrue(triage_record.already_triaged(
+            conn, 'fp1', model=MODEL, prompt_version=1, verify_prompt_version=1))
+        self.assertEqual({'fp1'}, triage_record.triaged_fingerprints(
+            conn, model=MODEL, prompt_version=1, verify_prompt_version=1))
+
+    def test_bumped_verify_version_is_not_triaged(self):
+        conn = self._ledger()
+        triage_record.record_triage_result(conn, 'fp1', _verified_result(), now=WHEN)
+        self.assertFalse(triage_record.already_triaged(
+            conn, 'fp1', model=MODEL, prompt_version=1, verify_prompt_version=2))
+        self.assertEqual(set(), triage_record.triaged_fingerprints(
+            conn, model=MODEL, prompt_version=1, verify_prompt_version=2))
+
+    def test_bumped_verify_version_lets_the_recorder_append(self):
+        conn = self._ledger()
+        triage_record.record_triage_result(conn, 'fp1', _verified_result(), now=WHEN)
+        result = _verified_result()
+        result = dataclasses.replace(
+            result, verification=dataclasses.replace(result.verification, prompt_version=2))
+        second = triage_record.record_triage_result(conn, 'fp1', result, now=LATER)
+        self.assertTrue(second.decision_appended)
+        (decisions,) = conn.execute('SELECT COUNT(*) FROM decision').fetchone()
+        self.assertEqual(2, decisions)
+        (live,) = conn.execute(
+            'SELECT COUNT(*) FROM decision WHERE superseded_at IS NULL').fetchone()
+        self.assertEqual(1, live)
+
+    def test_non_json_evidence_does_not_abort_the_predicates(self):
+        conn = self._ledger()
+        triage_record.record_triage_result(conn, 'fp1', _verified_result(), now=WHEN)
+        conn.execute("UPDATE decision SET evidence = 'not json'")
+        self.assertTrue(triage_record.already_triaged(
+            conn, 'fp1', model=MODEL, prompt_version=1, verify_prompt_version=2))
+
+    def test_a_row_with_no_verification_stays_triaged_across_a_bump(self):
+        # The bypass path (a backend error) records no verification, so no
+        # re-tuning of the adversarial pass can change its outcome.  Retrying it
+        # every run would re-spend a paid call on a fingerprint already given up on.
+        conn = self._ledger()
+        triage_record.record_triage_to_human(
+            conn, 'fp2', 'LLM triage failed: backend exploded', now=WHEN, model=MODEL,
+            prompt_version=1)
+        self.assertTrue(triage_record.already_triaged(
+            conn, 'fp2', model=MODEL, prompt_version=1, verify_prompt_version=2))
