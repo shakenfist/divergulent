@@ -6,6 +6,7 @@ and forward the right argv; that is what these assert.
 """
 import io
 import os
+import pathlib
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -279,16 +280,40 @@ class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
         self.assertNotIn('corpus', cli._NEEDS_LEDGER)
 
     def test_it_discovers_the_stored_bundle_and_passes_the_corpus_dir(self):
+        # stored_path is declared `-> Path` and returns one, so the mock returns one
+        # too. An earlier version of this test handed back a str, which is how a
+        # TypeError reached a review run: argparse subscripts argv[0], the str agreed
+        # with the assertion, and nothing here ever saw a Path.
         ws = self._root()
         stored = os.path.join(str(ws.cache_dir), 'bundle.json.gz')
         with open(stored, 'w', encoding='utf-8') as handle:
             handle.write('x')
         with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
-                mock.patch('divergulent.bundle.stored_path', return_value=stored), \
+                mock.patch('divergulent.bundle.stored_path',
+                           return_value=pathlib.Path(stored)), \
                 mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
             rc, _ = self._run(['--data', str(ws.root), 'corpus', '--max-workers', '4'])
         self.assertEqual(0, rc)
         m.assert_called_once_with([stored, str(ws.corpus_dir), '--max-workers', '4'])
+
+    def test_every_forwarded_argument_is_a_string(self):
+        # The dispatcher builds argv, and argparse requires strings: it indexes
+        # arg_string[0] to find the prefix character, which raises TypeError on a
+        # Path rather than reading as a positional. Asserting the whole argv rather
+        # than the bundle path alone means the next discovered input cannot
+        # reintroduce this by being forwarded unconverted.
+        ws = self._root()
+        stored = os.path.join(str(ws.cache_dir), 'bundle.json.gz')
+        with open(stored, 'w', encoding='utf-8') as handle:
+            handle.write('x')
+        with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
+                mock.patch('divergulent.bundle.stored_path',
+                           return_value=pathlib.Path(stored)), \
+                mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
+            self._run(['--data', str(ws.root), 'corpus'])
+        forwarded = m.call_args[0][0]
+        self.assertTrue(all(isinstance(a, str) for a in forwarded),
+                        'non-string forwarded to corpus.main: %r' % (forwarded,))
 
     def test_an_explicit_bundle_path_wins(self):
         ws = self._root()
