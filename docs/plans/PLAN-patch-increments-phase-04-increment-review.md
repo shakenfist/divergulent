@@ -320,6 +320,30 @@ caller and it degrades safely, so nothing observed was broken — but a
 half-swept class is what the next review round finds. The properties now judge
 across every name. Added by the management session, not the step's agent.
 
+**The `ilisp` re-crawl cost the archive nothing.** Run 2026-12-27 after 4a, as
+one package against the existing work directory rather than a fresh one, so
+the by-hash store already held every file and the versions and srcfiles
+responses were still inside their 24-hour and 30-day cache lifetimes. The run
+reports **0 bytes fetched**: 35 pairs, 34 measured, 1 moved orig, 0 errors,
+against 4 measured and 30 errors before. All 30 lost pairs came back, where
+the plan's criterion asked for 25. The store's `reconstruct-failed` population
+fell from 70 to 40 and its errors from 203 to 173; the pair count is unchanged
+at 3,950. `ilisp`'s own distribution is 20 zero-change pairs of 34, with a
+maximum of 13,580 lines.
+
+Repairing the store needed the rows deleted, not merely re-crawled:
+`reconstruct-failed` is not in `TRANSIENT_ERROR_PREFIXES`, so `read_done`
+counts such a row as settled and a resume skips the pair. The 35 `ilisp` rows
+were removed from `increments.jsonl` after a backup, which is the same repair
+phase 3 used for its 53 mixed-digest rows.
+
+**`debmake` and `icewm` do not share the defect**, which was checked rather
+than assumed before re-crawling only `ilisp`. Their three `reconstruct-failed`
+rows are genuine `dpkg-source` patch errors — `expected ^--- in line 2 of
+diff`, and a failing `patch` invocation — and are unaffected by which name a
+file is placed under. `icewm` separately carries four `fetch-failed: no file
+list` rows, which a resume would retry because that prefix is transient.
+
 **A strictness change kept deliberately.** 4a now validates every location of
 a hash rather than only the first, so a malformed later location fails the
 upload where it was previously ignored. This was not asked for. It is kept
