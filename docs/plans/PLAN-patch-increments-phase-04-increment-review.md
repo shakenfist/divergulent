@@ -232,12 +232,18 @@ concurrent steps would trip over.
 ## Risks and mitigations
 
 - **An increment observation is recorded against the wrong upload.** Decision 2
-  rests on a blob fingerprint being unique per upload; if two uploads of one
-  package share a blob fingerprint *and* have a non-zero upstream delta, the
-  observation would be ambiguous. The survey measured 109 such pairs, all in
-  multi-patch series. *Mitigation:* 4c skips a pair whose uploads share a blob
-  fingerprint, and reports the count; the management session checks that count
-  against the survey's 109 before committing.
+  rested on a blob fingerprint distinguishing one upload from another; if two
+  uploads of one package share a blob fingerprint *and* have a non-zero
+  upstream delta, the observation would be ambiguous. The survey measured 109
+  pairs whose two uploads share one, all in multi-patch series. *Mitigation:*
+  4c skips a pair whose uploads share a blob fingerprint, and reports the
+  count; the management session checks that count against the survey's 109
+  before committing. **This risk came true in a form the entry did not
+  anticipate** — not two uploads of a pair sharing a fingerprint, which the
+  skip covers, but a *revert* giving an upload the fingerprint of a
+  non-adjacent earlier one, measured at two of 395 candidates. 4c fails closed
+  on that too: the second increment is reported and refused rather than written
+  beside the first. Measured at 106 same-blob skips against the predicted 109.
 
 - **The ledger grows without bound.** 2,366 delta rows each carrying a diff as
   evidence, one of them 618,510 lines. *Mitigation:* decision 6's truncation,
@@ -449,6 +455,16 @@ under an older rule is still the increment that was measured. Raising
 and the reader would report the pair as ambiguous. Recorded rather than fixed:
 no second rule version exists to test a migration against, and the right
 behaviour is a question for whoever changes what an increment means.
+
+**Verification at the end of the phase.** `tox`'s suite: **1,897 passed, 1
+skipped, 0 failed**, from 1,702 at the start — the one skip is the pre-existing
+`test_triage.AnthropicCallTestCase.test_caches_the_system_rubric_and_parses_usage`.
+`pre-commit run --all-files`: all seven hooks, exit 0, checked by exit status
+and not by reading its last lines. **29 mutants, 29 killed, every one re-run by
+the management session** rather than taken from a step's report: 2 for 4a, 7 for
+4b, 8 for 4c, 5 for 4d's read side, 7 for its integration. Each was killed by
+the test that claims the guard it broke, and the restored tree was compared
+against a pristine copy afterwards.
 
 **A strictness change kept deliberately.** 4a now validates every location of
 a hash rather than only the first, so a malformed later location fails the
