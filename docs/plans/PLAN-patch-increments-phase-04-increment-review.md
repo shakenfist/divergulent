@@ -141,6 +141,15 @@ phase's first commit.
    wrong about one of them, and a package/version column on `observation` is a
    schema change this phase ruled out.
 
+   **What a reviewer actually sees, corrected by 4e.** Because the recorder
+   refuses the second increment, only one row is ever live, so the reader's
+   ambiguity note does not fire on the revert case — that path is there for a
+   ledger holding several rows from some other source, not for this one. The
+   reviewer of a reverted blob sees the increment recorded *first*, which may
+   belong to the other upload, and the package and version pair on its size
+   line is what says which. Earlier phrasing here and in the management
+   session's reports said the ambiguity was rendered, which overstated it.
+
 3. **The observation kind is `increment`.** The only kind in use today is
    `dangerous-construct` (`classify/rules.py:345`); the `heuristic` / `llm` /
    `human` vocabulary belongs to decisions, not observations, so there is no
@@ -367,10 +376,20 @@ carrying several blobs, 2 conflicting. The reasons sum to 3,950 exactly against
 the store, and the tool exits non-zero if they ever fail to. The 764 is the
 figure worth carrying forward: the census identified these 154 packages as
 collapsed-blob at *one* version in a June 2026 corpus snapshot, and their older
-uploads predate the collapse — `ilisp`, for one, is `Format: 1.0` throughout
-and ships a `.diff.gz` with no `debian/patches/` at all. An increment can only
-be keyed where the blob exists on both sides, so the reviewable population is
-smaller than the measured one by a factor of three.
+uploads predate the collapse. An increment can only be keyed where the blob
+exists on both sides, so the reviewable population is smaller than the measured
+one by a factor of three. About 79% of the blobless uploads are `Format: 1.0`,
+which keeps the delta in a `.diff.gz`; the rest are native packages or
+`3.0 (quilt)` uploads carrying no `debian-changes` patch.
+
+**A correction to this note, made by 4e.** It first said `ilisp` was
+`Format: 1.0` throughout. It is not: 13 of its 36 stored uploads are `1.0` and
+23 are `3.0 (quilt)`, with a `debian-changes` blob from
+`5.12.0+cvs.2004.12.26-9` on. The management session generalised "throughout"
+from one `.diff.gz` seen in a single upload directory, and the claim reached
+both this note and 4c's commit message. The measured format split is above;
+`ilisp` is an example of a package that *changed* format mid-history, which is
+the more useful thing about it.
 
 The 106 same-blob skips sit 2.8% under the survey's measured 109, inside
 criterion 10's 10%.

@@ -122,13 +122,13 @@ printed in the summary with a few example packages:
 | `error` | the crawl could not measure the pair |
 | `no-pairs` | the package has fewer than two uploads |
 | `unknown-state` | the row is in a state this tool does not know, which is a store written by a newer crawl |
-| `unchanged` | the upload changed no line of upstream source |
+| `unchanged` | the upload changed no line of upstream source, which is also how an upload that changed only a binary file reads, since the reason is decided on the line counts alone (no such pair is in the store) |
 | `missing-upload` | the stored `.dsc` is absent, or the upload directory holds more than one |
 | `unpack-failed` | `dpkg-source` would not rebuild the upload |
 | `no-blob` | an upload carries no `debian-changes` patch, so there is no fingerprint to key on |
 | `several-blobs` | an upload carries more than one, so no single fingerprint is the upload's |
 | `same-blob` | both uploads' blobs normalise to one fingerprint, so no blob changed to review |
-| `empty-increment` | the rebuilt trees differ in no text (a binary-only change reads as this) |
+| `empty-increment` | the rebuilt trees differ in no text |
 | `increment-failed` | the trees could not be compared |
 | `already-recorded` | this increment is already live in the ledger |
 | `conflicting` | the fingerprint already carries a different live increment |

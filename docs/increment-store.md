@@ -6,9 +6,11 @@ say which upload changed what. The increment store recovers that: for each pair
 of uploads that are neighbours in version order, it records how many lines of
 upstream source differ between them.
 
-It is curation-side measurement. A client never fetches or computes it, it
-writes nothing to the classification ledger, and it does not judge whether a
-number is large.
+It is curation-side measurement. A client never fetches or computes it, the
+crawl writes nothing to the classification ledger, and it does not judge
+whether a number is large. A separate tool records some of these pairs in the
+ledger, with the diff itself, for reviewers:
+[the increment observation](increment-observation.md).
 
 ## How a number is produced
 
