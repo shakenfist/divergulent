@@ -280,10 +280,8 @@ class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
         self.assertNotIn('corpus', cli._NEEDS_LEDGER)
 
     def test_it_discovers_the_stored_bundle_and_passes_the_corpus_dir(self):
-        # stored_path is declared `-> Path` and returns one, so the mock returns one
-        # too. An earlier version of this test handed back a str, which is how a
-        # TypeError reached a review run: argparse subscripts argv[0], the str agreed
-        # with the assertion, and nothing here ever saw a Path.
+        # stored_path is annotated `-> Path`; the mock must return one, or the test
+        # cannot see a Path reaching argparse at all.
         ws = self._root()
         stored = os.path.join(str(ws.cache_dir), 'bundle.json.gz')
         with open(stored, 'w', encoding='utf-8') as handle:
@@ -297,11 +295,10 @@ class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
         m.assert_called_once_with([stored, str(ws.corpus_dir), '--max-workers', '4'])
 
     def test_every_forwarded_argument_is_a_string(self):
-        # The dispatcher builds argv, and argparse requires strings: it indexes
-        # arg_string[0] to find the prefix character, which raises TypeError on a
-        # Path rather than reading as a positional. Asserting the whole argv rather
-        # than the bundle path alone means the next discovered input cannot
-        # reintroduce this by being forwarded unconverted.
+        # argparse indexes arg_string[0] to find the prefix character, which raises
+        # TypeError on a Path. Asserting the whole corpus argv, rather than the bundle
+        # path alone, catches any other discovered input spliced into it unconverted;
+        # other verbs build their own argv and need their own check.
         ws = self._root()
         stored = os.path.join(str(ws.cache_dir), 'bundle.json.gz')
         with open(stored, 'w', encoding='utf-8') as handle:
@@ -310,7 +307,9 @@ class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
                 mock.patch('divergulent.bundle.stored_path',
                            return_value=pathlib.Path(stored)), \
                 mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
-            self._run(['--data', str(ws.root), 'corpus'])
+            rc, _ = self._run(['--data', str(ws.root), 'corpus'])
+        self.assertEqual(0, rc)
+        m.assert_called_once()
         forwarded = m.call_args[0][0]
         self.assertTrue(all(isinstance(a, str) for a in forwarded),
                         'non-string forwarded to corpus.main: %r' % (forwarded,))
@@ -325,7 +324,7 @@ class CorpusVerbTestCase(DispatcherFixture, testtools.TestCase):
         ws = self._root()
         with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
                 mock.patch('divergulent.bundle.stored_path',
-                           return_value=os.path.join(str(ws.cache_dir), 'absent.gz')), \
+                           return_value=pathlib.Path(ws.cache_dir) / 'absent.gz'), \
                 mock.patch('divergulent.classify.corpus.main', return_value=0) as m:
             rc, out = self._run(['--data', str(ws.root), 'corpus'])
         self.assertEqual(2, rc)
@@ -339,7 +338,8 @@ class CorpusReportTestCase(testtools.TestCase):
     def _report(self, total, crawled):
         cov = corpus_mod.CorpusCoverage(total=total, crawled=crawled)
         with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
-                mock.patch('divergulent.bundle.stored_path', return_value=__file__):
+                mock.patch('divergulent.bundle.stored_path',
+                           return_value=pathlib.Path(__file__)):
             return cli._corpus_report('/nonexistent-corpus', coverage=lambda *a: cov)
 
     def test_a_shortfall_is_named_with_the_remedy(self):
@@ -358,7 +358,8 @@ class CorpusReportTestCase(testtools.TestCase):
         def boom(*_args):
             raise RuntimeError('bundle unreadable')
         with mock.patch('divergulent.cli._detect_release', return_value='trixie'), \
-                mock.patch('divergulent.bundle.stored_path', return_value=__file__):
+                mock.patch('divergulent.bundle.stored_path',
+                           return_value=pathlib.Path(__file__)):
             line, uncrawled = cli._corpus_report('/x', coverage=boom)
         self.assertIn('unavailable', line)
         self.assertEqual(0, uncrawled)
