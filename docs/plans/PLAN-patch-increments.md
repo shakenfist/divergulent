@@ -99,7 +99,7 @@ packages):
 
 A single patch is not the same as a collapsed blob; most single-patch packages
 carry one genuine patch. **The census is measured, not estimated — and it cost
-no fetches.** `divergulent/classify/corpus.py:241-243` already records
+no fetches.** `divergulent/classify/corpus.py:279-281` already records
 `patch_name` per `(source_package, version)`, so the question is one offline
 query over the existing classification corpus
 (`divergulent-reviews`' local `corpus/patches.jsonl`, 18,821 packages, 61,574
@@ -259,7 +259,7 @@ depend on anyone's later behaviour, land before the crawl that does.
 | 1. **Census write-up & ground-truth fixture** | Publish the measured census as a findings doc, and land the anacron patch as the corpus's first real-world confirmed-malicious fixture. |
 | 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over the patch names the source adapter already holds, published as a bundle field and surfaced on the divergence axis. No new fetching. |
 | 3. **Increment reconstruction** | Fetch each upload's `.dsc`, `.debian.tar.xz` and orig tarball from snapshot, reconstruct trees with `dpkg-source`, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
-| 4. **Increment fingerprinting & verdict reuse** | Fingerprint increments so settled verdicts carry forward instead of the whole blob being re-queued on every upload. |
+| 4. **Increment review** | Make the increment the thing a reviewer reads, instead of the whole collapsed blob. Recorded as a ledger observation on the upload's blob fingerprint. |
 | 5. **Baseline & anomaly observation** | Per-package change-rate distribution; observe departures from it. **Gated** — see below. |
 | 6. **Push audit** | Run `PUSH-AUDIT.md` over the accumulated diff of phases 1–5. |
 
@@ -267,9 +267,13 @@ depend on anyone's later behaviour, land before the crawl that does.
 packages currently score as low-divergence on patch count when the right word
 for them is *opaque*. It needs none of the increment machinery, so if this plan
 stalls after phase 2 the archive is still better described than it is today.
-Phase 4 carries the benefit most likely to justify the work on cost grounds —
-today every upload of such a package re-queues the whole blob to learn about a
-two-line change, and does so forever.
+Phase 4 carries the benefit most likely to justify the work on review-effort
+grounds — today, any upload that changes the blob at all sends the whole blob
+back to be read, to adjudicate a change whose median size is two lines. It is
+not a cost-of-queueing benefit: the queue and the ledger key on the
+fingerprint, so an upload leaving the blob's normalised text unchanged already
+reuses its verdict, permanently. Phase 4's survey measured this and corrected
+the premise this paragraph was first written against.
 
 **Phase 5 is explicitly gated**, and this is the lesson the census taught. Its
 value is entirely contingent on a human or model actually reading a flagged
@@ -290,8 +294,8 @@ independent of this plan.
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
 | 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
-| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | | In progress | |
-| 4. Increment fingerprinting & verdict reuse | | | Not started | |
+| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | A snapshot.debian.org adapter, tree reconstruction through `dpkg-source -x`, and a budgeted resumable crawl, which ran for 11 h 53 m over 153 packages and 4,102 uploads for 2.95 GB. 3,950 pairs measured: 2,366 deltas of which 1,107 are exactly zero, 1,380 moved origs, 203 errors. Two fail-open digest bugs were found by running it and fixed before it landed. The 64 MiB response cap became issue #184. | Complete | f6bb809 |
+| 4. Increment review | [PLAN-patch-increments-phase-04-increment-review.md](PLAN-patch-increments-phase-04-increment-review.md) | | In progress | |
 | 5. Baseline & anomaly observation | | | Not started | |
 | 6. Push audit | - | | Not started | |
 
@@ -369,10 +373,18 @@ independent of this plan.
   that routinely churns 500 lines per upload needs a different bar, and a
   package with only two uploads has no distribution to speak of. Phase 5's
   calibration has to answer this against the census, not against anacron alone.
-- **Does an increment deserve its own fingerprint namespace?** Reusing
-  `(normalisation version, hash)` over increment text is the cheap option, but an
-  increment is a different kind of object from a carried patch and conflating
-  them in one table may confuse verdict precedence. Phase 4 decides.
+- ~~**Does an increment deserve its own fingerprint namespace?**~~ **Settled:
+  it needs no namespace, because it is not a decision.** Phase 4's survey found
+  the ledger keys on a bare fingerprint with no version column
+  (`divergulent/classify/ledger.py:306-323`), so the premise of the question —
+  that increments and carried patches would share `(normalisation version,
+  hash)` — did not describe the schema. An increment is recorded as an
+  `observation`, which `divergulent/classify/record.py:9-14` already separates
+  from a verdict, so verdict precedence is not reachable from it. It is keyed
+  on the to-side upload's blob fingerprint, which distinguishes the uploads of
+  a pair precisely because the blob changed between them — though not every
+  upload of a whole history, since a revert restores an earlier blob exactly.
+  Phase 4 measured that at two of 395 candidates and fails closed on it.
 - **How many uploads back is worth crawling?** The full history of a 25-year
   package is many versions. A window (the current release's uploads, or the last
   N) may be enough to establish a baseline, and is much cheaper.
@@ -393,6 +405,21 @@ independent of this plan.
   their names: fetch those thirteen and check whether each is a whole-delta
   diff. Only then is it worth deciding whether the predicate should widen,
   which it should not do on names alone.
+- Items declined across pull request #185's three review rounds, recorded here
+  because they lived only in that pull request's comment thread, which is the
+  one place nobody reads again. **Move `.dsc` parsing out of the snapshot
+  adapter** into its own module — a module-boundary change rather than a
+  defect, and better done when a second archive adapter exists to share it.
+  **Restate the plan's amended done-criteria** in their amended form — declined
+  because a plan is a dated artefact and the record of *why* a criterion
+  changed is exactly the lesson-not-to-repeat the comment rule preserves.
+  Earlier rounds' declines are also only in that thread. Neither blocks a
+  later phase.
+- **Stream a large response to disk** (issue #184). Two bounds stop a package
+  being measured, not one: the 64 MiB buffered-response cap refuses 98 pairs,
+  and the 256 MiB unpack bound fails a further 37, both in `mono` and
+  `ncbi-tools6`. Neither package is wholly unmeasured — `mono` has 78 deltas
+  and 53 moved origs recorded, `ncbi-tools6` 16 and 22.
 - Items from pull request #174's final automated review, which arrived after
   the last commit and merged undispositioned (see phase 1's close-out notes):
   share the header/diff split rather than duplicating `record.py`'s copy; stop
@@ -452,10 +479,16 @@ None yet. Issues to be aware of while planning:
 
 ## Relationship to other plans
 
-- **PLAN-patch-classification.md** (Complete) — this plan adds an observation to
-  the ledger that plan built, and respects its two design promises. Phase 4
-  changes what gets fingerprinted, which touches that plan's phase 1 work
-  directly.
+- **PLAN-patch-classification.md** (Complete, and **retired out of the tree** —
+  read it with `git show 9f81851:docs/plans/PLAN-patch-classification.md`, and
+  see its row at `docs/plans/index.md:35`) — this plan adds an observation to
+  the ledger that plan built, and respects its two design promises. Those
+  promises are live in the code, not only in the retired plan:
+  `docs/deterministic-rules.md:33-45` and `divergulent/classify/rules.py:6-21`
+  carry the rule-tier pair, and `divergulent/classify/record.py:6-19` carries a
+  second, ledger-level pair — a flag is an observation, not a decision, and
+  recording is idempotent. Phase 4 adds a new observation kind and is bound by
+  that second pair.
 - **PLAN-maintenance-health.md** — a sibling signal in intent: both ask whether
   a package is well-tended, this one of a single upload rather than of the
   package's era. **It is not in this tree.** The survey confirmed it is absent

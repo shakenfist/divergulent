@@ -49,7 +49,7 @@ import os
 import shutil
 import sys
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -249,8 +249,9 @@ class _Store:
     recorded value is the file for ever: an interrupted crawl re-reads the store
     and fetches nothing it already has. Each upload also needs its components in
     one directory for ``dpkg-source``, so the stored copy is linked into the
-    upload's own directory under its own name -- which is how both uploads of a
-    pair come to share one copy of an upstream tarball.
+    upload's own directory under the name that upload's ``.dsc`` gives it --
+    which is how both uploads of a pair come to share one copy of an upstream
+    tarball.
     """
 
     def __init__(self, work_dir: str, *, max_bytes_total: int, max_file_bytes: int) -> None:
@@ -259,10 +260,17 @@ class _Store:
         self._max_file_bytes = max_file_bytes
         self.bytes_fetched = 0
 
-    def fetch(self, source, package: str, version: str, upload_file) -> str | SnapshotFailure:
-        """Put one upload file in place, returning its path beside the upload's others."""
-        if not _is_safe_name(package) or not _is_safe_name(upload_file.name) or not _is_safe_name(version):
-            return SnapshotFailure('file', upload_file.name, 'unusable file name for %s' % version)
+    def fetch(self, source, package: str, version: str, upload_file,
+              declared: Container[str] = ()) -> str | SnapshotFailure:
+        """Put one upload file in place, returning its path beside the upload's others.
+
+        ``declared`` holds the file names the upload's ``.dsc`` lists. A file
+        none of whose names is among them, as the ``.dsc`` itself is not, is
+        placed under the archive's first name for it.
+        """
+        name = next((candidate for candidate in upload_file.names if candidate in declared), upload_file.name)
+        if not _is_safe_name(package) or not _is_safe_name(name) or not _is_safe_name(version):
+            return SnapshotFailure('file', name, 'unusable file name for %s' % version)
 
         canonical = os.path.join(self._dir, package, 'by-hash', upload_file.sha1[:2], upload_file.sha1)
         if not os.path.exists(canonical):
@@ -274,7 +282,7 @@ class _Store:
             if isinstance(outcome, SnapshotFailure):
                 return outcome
             self.bytes_fetched += upload_file.size
-        return self._place(canonical, os.path.join(self._dir, package, version, upload_file.name))
+        return self._place(canonical, os.path.join(self._dir, package, version, name))
 
     def _place(self, canonical: str, path: str) -> str:
         """Link the stored file into the upload's own directory.
@@ -349,10 +357,11 @@ def _pair(package: str, from_version: str, to_version: str, *, source, store: _S
                                  comparison.from_origs, comparison.to_origs)
 
     for version in (from_version, to_version):
+        declared = snapshot.read_dsc_checksums(dscs[version]) or {}
         for upload_file in indexes[version].files:
             if upload_file.is_dsc:
                 continue
-            outcome = store.fetch(source, package, version, upload_file)
+            outcome = store.fetch(source, package, version, upload_file, declared)
             if isinstance(outcome, SnapshotFailure):
                 return _error_row(package, from_version, to_version, 'fetch-failed: %s' % outcome)
 

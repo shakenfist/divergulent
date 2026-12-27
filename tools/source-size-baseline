@@ -14,8 +14,8 @@
 # say in the pull request description why the file should grow rather than
 # split. Comments here are not preserved when the tool rewrites this file.
 
-1755 divergulent/classify/review.py
-1510 divergulent/classify/review_web.py
+1790 divergulent/classify/review.py
+1530 divergulent/classify/review_web.py
 1561 divergulent/tests/test_generated.py
 1554 divergulent/tests/test_review.py
 1559 divergulent/tests/test_review_web.py

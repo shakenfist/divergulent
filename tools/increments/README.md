@@ -1,10 +1,12 @@
-# Increment crawl
+# Increments
 
 Recovers, for each opaque source package, how much upstream source every one of
 its uploads changed, by rebuilding consecutive uploads from
-snapshot.debian.org and comparing the trees. This is a measurement tool, not
-shipped client code: no ledger writes, no scoring, nothing a client fetches.
-How to read the results, and why they look as they do, is in
+snapshot.debian.org and comparing the trees, and puts what it recovered in
+front of a reviewer. Both tools are curation-side: no scoring, nothing a client
+fetches. `crawl.py` measures and writes nothing but its own results;
+`record.py` writes observations to the classification ledger, which no client
+reads. How to read the results, and why they look as they do, is in
 [the increment store](../../docs/increment-store.md).
 
 ## crawl.py
@@ -80,3 +82,72 @@ for `dpkg-source`; a file already stored is never fetched again.
 
 `runs.jsonl` records one row per invocation: the worklist and its corpus build
 date, the interval, the counts and the bytes fetched.
+
+## record.py
+
+Turns the crawl's measurements into something a reviewer meets: for each pair
+of uploads that changed upstream source, one `increment` observation on the
+fingerprint of the to-side upload's blob, carrying the counts in its `detail`
+and the diff as its `evidence`. Needs `PYTHONPATH=.`, and `dpkg-dev` and
+`diffutils`, for the same reason the crawl does -- the trees are rebuilt from
+the stored `.dsc` files each time rather than kept.
+
+### Usage
+
+```bash
+PYTHONPATH=. python3 tools/increments/record.py --data /path/to/data-root
+```
+
+| Flag | Default | What it does |
+|------|---------|--------------|
+| `--data` | discovered | the curation data root, resolved as the curation commands resolve it |
+| `--store` | `<data-root>/increments/increments.jsonl` | the crawl results to read; the upload files are expected beside it, under `files/` |
+| `--ledger` | `<data-root>/corpus/ledger.sqlite` | the ledger to append to; it must already be built |
+| `--workspace` | `<store dir>/record-unpack` | where the trees are unpacked and deleted again |
+| `--max-lines` | 5000 | cut an increment diff past this many lines |
+| `--limit` | all | consider only the first N pairs in key order |
+| `--dry-run` | off | measure and report without appending anything |
+| `--quiet` | off | suppress progress output |
+
+### What is recorded, and what is not
+
+A pair earns an observation only when the crawl measured it as a `delta` of
+more than zero lines **and** the two uploads' blobs have different
+fingerprints. Everything else is passed over under its own counted reason,
+printed in the summary with a few example packages:
+
+| Reason | What it means |
+|--------|---------------|
+| `orig-changed` | the pair was built from different upstream tarballs, so the trees are not comparable |
+| `error` | the crawl could not measure the pair |
+| `no-pairs` | the package has fewer than two uploads |
+| `unknown-state` | the row is in a state this tool does not know, which is a store written by a newer crawl |
+| `unchanged` | the upload changed no line of upstream source, which is also how an upload that changed only a binary file reads, since the reason is decided on the line counts alone (no such pair is in the store) |
+| `missing-upload` | the stored `.dsc` is absent, or the upload directory holds more than one |
+| `unpack-failed` | `dpkg-source` would not rebuild the upload |
+| `no-blob` | an upload carries no `debian-changes` patch, so there is no fingerprint to key on |
+| `several-blobs` | an upload carries more than one, so no single fingerprint is the upload's |
+| `same-blob` | both uploads' blobs normalise to one fingerprint, so no blob changed to review |
+| `empty-increment` | the rebuilt trees differ in no text |
+| `increment-failed` | the trees could not be compared |
+| `already-recorded` | this increment is already live in the ledger |
+| `recorded-differently` | this pair's increment is already live with another line ceiling, counts or diff, which is how every recorded pair reads after a change of `--max-lines` |
+| `conflicting` | the fingerprint already carries another pair's live increment |
+
+The counts sum to the pairs not recorded, and the tool exits non-zero if they
+do not: a pair quietly dropped would be indistinguishable from an upload that
+genuinely changed nothing, which is the one answer this must never fake.
+
+`no-blob` is the large surprise in the store. The worklist is a census of
+packages carrying a blob *now*, and an upload from before the package moved to
+`3.0 (quilt)` carries no `debian/patches` at all, so a good share of the
+archive's history has nothing to key an observation on.
+
+### Re-running
+
+Appending is idempotent: a pair whose observation is already live under this
+rule identity is skipped, and nothing is ever superseded. A second run over the
+same store appends no row, so an interrupted run is resumed by running it
+again. Each observation is committed as it is appended, which is what makes
+that true of a run killed halfway. A second run with a different `--max-lines`
+appends nothing either, and does not re-cut the diffs already recorded.

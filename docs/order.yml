@@ -13,3 +13,4 @@
 - deterministic-rules.md: The deterministic rules
 - patch-classification.md: Patch classification
 - increment-store.md: The increment store
+- increment-observation.md: The increment observation

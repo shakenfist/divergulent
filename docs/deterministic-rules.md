@@ -55,9 +55,12 @@ are only as trustworthy as these are.
 Every patch body is normalised — decoration lines, file-header paths
 and timestamps, hunk line numbers, and trailing whitespace stripped;
 the DEP-3 author comment header skipped entirely — and SHA-256
-hashed. `(normalisation version, hash)` is the **fingerprint**: the
-identity every decision keys on, and the key clients use to look up
-verdicts in the published bundle. Two packages carrying byte-varied
+hashed. The hash is the **fingerprint**: the identity every decision
+keys on, and the key clients use to look up verdicts in the published
+bundle. The normalisation is versioned, and the version decides what
+the hash comes out as, but it is not part of the key: the ledger's
+rows store the bare hash, and the version is recorded once for the
+whole fingerprint index. Two packages carrying byte-varied
 copies of the same logical patch get the same fingerprint; a patch's
 author header can be reworded without orphaning its verdict.
 (`fingerprint.py`)

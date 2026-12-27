@@ -73,7 +73,7 @@ def _upload_file(name):
     payload = _fixture_bytes(name)
     digest = hashlib.sha1(payload).hexdigest()
     assert digest == _provenance(name)['origin']['source_file_sha1'], name
-    return UploadFile(name=name, sha1=digest, size=len(payload))
+    return UploadFile(sha1=digest, size=len(payload), names=(name,))
 
 
 def _upload_names(version):
@@ -224,6 +224,35 @@ class UploadFilesTestCase(FixtureBackedTestCase):
         self.assertIsInstance(files, UploadFiles)
         self.assertEqual(_upload_names('2.3-46'), [entry.name for entry in files.files])
 
+    def test_every_name_of_a_hash_is_reported_once(self):
+        payload = _srcfiles_response('2.3-46')
+        sha1 = _upload_file(ORIG).sha1
+        recorded = payload['fileinfo'][sha1][0]
+        payload['fileinfo'][sha1] = [recorded, dict(recorded, name='anacron_2.3.tar.gz'), recorded]
+        source = SnapshotSource(FakeHttp(json_by_key={'anacron:2.3-46': payload}))
+        files = source.upload_files('anacron', '2.3-46')
+        entry = next(entry for entry in files.files if entry.sha1 == sha1)
+        self.assertEqual((ORIG, (ORIG, 'anacron_2.3.tar.gz')), (entry.name, entry.names))
+
+    def test_a_files_kind_is_judged_across_all_its_names(self):
+        """A hash the archive lists under a plain name first is still an orig.
+
+        ``ilisp`` is the measured case: its upstream tarball is published both
+        as ``...tar.gz`` and ``...orig.tar.gz``, and only the second reads as an
+        orig. Judging the first name alone leaves the upload with no orig at
+        all.
+        """
+        payload = _srcfiles_response('2.3-46')
+        sha1 = _upload_file(ORIG).sha1
+        recorded = payload['fileinfo'][sha1][0]
+        payload['fileinfo'][sha1] = [dict(recorded, name='anacron_2.3.tar.gz'), recorded]
+        source = SnapshotSource(FakeHttp(json_by_key={'anacron:2.3-46': payload}))
+        files = source.upload_files('anacron', '2.3-46')
+        entry = next(entry for entry in files.files if entry.sha1 == sha1)
+        self.assertEqual('anacron_2.3.tar.gz', entry.name)
+        self.assertTrue(entry.is_orig)
+        self.assertEqual([entry], list(files.origs))
+
     def test_declared_sizes_match_the_archive(self):
         """The sizes the brief measured, known before anything is downloaded."""
         files = self.source_for('2.3-46').upload_files('anacron', '2.3-46')
@@ -231,6 +260,9 @@ class UploadFilesTestCase(FixtureBackedTestCase):
                           'anacron_2.3-46.debian.tar.xz': 40096},
                          {entry.name: entry.size for entry in files.files})
         self.assertEqual(24085 + 1826 + 40096, files.total_bytes)
+
+    def test_a_file_with_no_name_is_refused(self):
+        self.assertRaises(ValueError, UploadFile, sha1='a' * 40, size=1, names=())
 
     def test_roles_are_read_off_the_names(self):
         files = self.source_for('2.3-46').upload_files('anacron', '2.3-46')
@@ -352,7 +384,7 @@ class FetchFileTestCase(FixtureBackedTestCase):
 
     def test_a_body_larger_than_declared_is_refused(self):
         """The limit holds against the bytes that arrive, not only the declared size."""
-        understated = UploadFile(name=self.name, sha1=self.file.sha1, size=10)
+        understated = UploadFile(sha1=self.file.sha1, size=10, names=(self.name,))
         result = SnapshotSource(self.client()).fetch_file(understated, self.dest, max_bytes=100)
         self.assertIsInstance(result, SnapshotFailure)
         self.assertIn('over the 100 byte limit', result.detail)
@@ -438,7 +470,7 @@ class NeverRaisesTestCase(ScratchTestCase):
 
     def test_all_three_operations_degrade_to_a_failure(self):
         source = SnapshotSource(FakeHttp())
-        missing = UploadFile(name='anacron_2.3-46.dsc', sha1='a' * 40, size=1826)
+        missing = UploadFile(sha1='a' * 40, size=1826, names=('anacron_2.3-46.dsc',))
         results = [source.versions('anacron'),
                    source.upload_files('anacron', '2.3-46'),
                    source.fetch_file(missing, os.path.join(

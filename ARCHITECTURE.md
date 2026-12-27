@@ -116,6 +116,10 @@ never leaves the machine.
 - `tools/increments/crawl.py` — the resumable crawl joining those two over
   the opaque packages, paced to a time budget, into an append-only store
   outside the checkout. See [docs/increment-store.md](docs/increment-store.md).
+- `tools/increments/record.py` — rebuilds the pairs that store measured as
+  changed and records each upload's increment in the classification ledger,
+  as an observation on its blob. See
+  [docs/increment-observation.md](docs/increment-observation.md).
 - `divergulent/classify/` — **curation-side only** (the central builder
   runs it; no client command imports it except its two shareable
   leaves: `fingerprint.py`, to hash a fetched patch for bundle lookup,
@@ -173,6 +177,8 @@ never leaves the machine.
     without `--force`), `record` (apply current rules to an existing
     ledger, superseding a fingerprint's stale decision when its winning
     rule changed), `report`, `supersede`.
+  - `increment.py` — the increment observation's identity and reader, shared
+    by the tool that writes the rows and the review front-ends that show them.
   - `record.py` — drives the deterministic tiers into the ledger
     idempotently (category decisions, dangerous-construct observations,
     reviewability, the prompt-injection tripwire, the generated-content
@@ -524,6 +530,7 @@ publish:    schedule (daily incremental / weekly --refresh)  ->  build-cache.sh 
 
 increments: blob-shape census  ->  SnapshotSource (HttpClient, budgeted interval)  ->  snapshot.debian.org
 (curation)                     ->  reconstruct (dpkg-source -x, diff)  ->  <work-dir>/increments.jsonl
+                               ->  record.py (rebuild changed pairs)  ->  ledger observation  ->  review CLI / web
 
 cache pull: --cache-url (or default for release)  ->  HttpClient.get_bytes() bundle + .sigstore.json
                                                   ->  bundle.loads() validate (schema + release)

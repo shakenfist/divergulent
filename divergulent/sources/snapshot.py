@@ -98,23 +98,40 @@ class UploadFile:
     ``sha1`` is both snapshot's content hash and the whole of the download URL.
     ``size`` is the archive's declared length, known a request before the file
     itself, so a caller can decline to fetch it.
+
+    ``names`` holds every name the archive publishes the hash under, without
+    repeats and in the order it listed them, and ``name`` is the first. The
+    first need not be the one a given upload's ``.dsc`` declares.
     """
 
-    name: str
     sha1: str
     size: int
+    names: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        # With no name every kind below is False, which would drop the file from its upload unreported.
+        if not self.names:
+            raise ValueError('an upload file needs at least one name')
+
+    @property
+    def name(self) -> str:
+        return self.names[0]
+
+    # What kind of file this is, judged across every name the archive gives it:
+    # one name saying so is enough, because the names describe one blob and the
+    # archive does not say which of them an upload declared.
 
     @property
     def is_dsc(self) -> bool:
-        return self.name.endswith(DSC_SUFFIX)
+        return any(name.endswith(DSC_SUFFIX) for name in self.names)
 
     @property
     def is_debian_tarball(self) -> bool:
-        return DEBIAN_TARBALL_MARKER in self.name
+        return any(DEBIAN_TARBALL_MARKER in name for name in self.names)
 
     @property
     def is_orig(self) -> bool:
-        return is_orig_name(self.name)
+        return any(is_orig_name(name) for name in self.names)
 
 
 @dataclass(frozen=True)
@@ -228,14 +245,16 @@ class SnapshotSource:
                 if isinstance(entry, dict) and isinstance(entry.get('version'), str)]
 
     def upload_files(self, source_package: str, version: str) -> UploadFiles | SnapshotFailure:
-        """The source files of one upload, with each file's name, hash and size.
+        """The source files of one upload, with each file's names, hash and size.
 
         The index gives a hash per file and then, separately, the places that
-        hash has been seen in the archive. Those locations all describe the same
-        bytes, so the first is read for the name and size. A hash with no
-        location at all is not usable -- the file's name is what ``dpkg-source``
-        needs -- so the upload is reported as a failure rather than returned
-        half-known.
+        hash has been seen in the archive. Those locations hold the same bytes,
+        so any of them gives the size, but they need not agree on the name, and
+        ``dpkg-source`` will only find a file under the name the upload's
+        ``.dsc`` declares. The index does not say which that is, so every name
+        is reported for a caller holding the ``.dsc`` to choose from. A hash
+        with no location, or with a malformed one, makes the upload a failure
+        rather than returning it half-known.
         """
         target = '%s %s' % (source_package, version)
         data = self._http.get_json(
@@ -254,14 +273,16 @@ class SnapshotSource:
             if not isinstance(sha1, str) or not _SHA1_RE.fullmatch(sha1):
                 return SnapshotFailure('srcfiles', target, 'malformed file entry')
             locations = fileinfo.get(sha1)
-            location = locations[0] if isinstance(locations, list) and locations else None
-            if not isinstance(location, dict):
+            if not isinstance(locations, list) or not locations:
                 return SnapshotFailure('srcfiles', target, 'no file info for %s' % sha1)
-            name = location.get('name')
-            size = location.get('size')
-            if not isinstance(name, str) or not isinstance(size, int) or isinstance(size, bool):
-                return SnapshotFailure('srcfiles', target, 'malformed file info for %s' % sha1)
-            files.append(UploadFile(name=name, sha1=sha1, size=size))
+            names: list[str] = []
+            for location in locations:
+                name = location.get('name') if isinstance(location, dict) else None
+                size = location.get('size') if isinstance(location, dict) else None
+                if not isinstance(name, str) or not isinstance(size, int) or isinstance(size, bool):
+                    return SnapshotFailure('srcfiles', target, 'malformed file info for %s' % sha1)
+                names.append(name)
+            files.append(UploadFile(sha1=sha1, size=locations[0]['size'], names=tuple(dict.fromkeys(names))))
         return UploadFiles(source_package=source_package, version=version, files=tuple(files))
 
     def fetch_file(self, upload_file: UploadFile, dest_path: str, *,

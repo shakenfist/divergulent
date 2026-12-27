@@ -31,6 +31,7 @@ from urllib.parse import urlencode, urlsplit
 
 from divergulent.classify import cross_reference as xref_mod
 from divergulent.classify import generated as generated_mod
+from divergulent.classify import increment as increment_mod
 from divergulent.classify import injection as injection_mod
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import review as review_mod
@@ -674,6 +675,11 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
 
         ``tally`` is the construct-vs-residue split (:func:`construct_tally_row`) --
         ``None`` for an unmarked page, so nothing new renders there.
+
+        ``increment`` is one block per live increment the fingerprint carries and is empty
+        for one carrying none, so that page renders as it did before; ``increment_note``
+        names the ambiguity when a revert has put two uploads behind one fingerprint.  The
+        blob's own diff is rendered either way.
         """
         entries = generated_entries(generated_mod.generated_marks(conn).get(context.fingerprint))
         files = file_rows(context.diff_body, context.generated_paths)
@@ -684,6 +690,8 @@ def create_app(conn: sqlite3.Connection, corpus_dir: str, index_path: str, *, fe
             'collapsed': sum(1 for segment in segments if segment['generated']),
             'generated': context.generated_detail,
             'tally': construct_tally_row(context),
+            'increment': increment_mod.review_blocks(context.increment),
+            'increment_note': increment_mod.ambiguity_note(context.increment),
         }
 
     @app.route('/review/<fingerprint>')
@@ -1302,6 +1310,18 @@ document.addEventListener('keydown', function(e) {
   </tr>
   {% endfor %}
 </table>
+{% endif %}
+{% if increment %}
+<h2>Increment &mdash; what one upload changed upstream</h2>
+<p class="muted">The diff below this is the whole blob: every upload's work collapsed into one
+patch. These are the changed lines of the single upload behind it.</p>
+{% if increment_note %}<p class="muted">{{ increment_note }}</p>{% endif %}
+{% for inc in increment %}
+<p class="mono">{{ inc.size }}</p>
+{% if inc.diff %}<details><summary>read this increment's diff</summary><pre
+  class="diff">{{ inc.diff }}</pre></details>{%
+  else %}<p class="muted">(this increment recorded no diff)</p>{% endif %}
+{% endfor %}
 {% endif %}
 <h2>Diff in upstream context</h2>
 {% if collapsed %}<p class="muted">{{ collapsed }} generated-claiming file(s) below are

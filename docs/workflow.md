@@ -75,11 +75,11 @@ packages: nearly every patch must be judged on its own.
 Every patch body is normalised (decoration lines, file-header paths
 and timestamps, hunk line numbers, trailing whitespace and line
 endings all stripped; the DEP-3 author header is skipped entirely)
-and hashed. The pair `(version, sha256(normalised body))` is the
-**fingerprint** — the identity every later stage keys on, and the
-join key clients use against the published classification bundle.
-Normalisation is versioned so it can evolve without silently
-orphaning old verdicts.
+and hashed. `sha256(normalised body)` is the **fingerprint** — the
+identity every later stage keys on, and the join key clients use
+against the published classification bundle. Normalisation is
+versioned, but the version is not part of that key: the fingerprint
+index records it once, and the ledger stores the bare hash.
 
 ### 3. Claim and content extraction
 

@@ -43,6 +43,9 @@ and worked examples over API reference.
 - [The increment store](increment-store.md) — how much upstream source each
   upload of an opaque package changed, rebuilt from snapshot.debian.org, and
   how to read the rows.
+- [The increment observation](increment-observation.md) — one upload's
+  upstream change, recorded in the ledger on its blob for a reviewer: what it
+  is keyed on, what gets none, and what it does not claim.
 - [Plans](plans/index.md) — the planning documents that drove each
   phase of the work, kept for the historical record. The documents
   above describe the system as it is; the plans describe how it got
