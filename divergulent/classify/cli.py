@@ -262,7 +262,7 @@ def _forward(verb: str, ws: workspace.Workspace, rest: list[str]) -> int:
             print('error: no bundle stored for %s -- run `divergulent cache pull` first.'
                   % release, file=sys.stderr)
             return 2
-        return corpus_mod.main([stored, corpus, *rest])
+        return corpus_mod.main([str(stored), corpus, *rest])
     if verb == 'bts':
         # Pull + pin a Debian BTS bug-index snapshot into corpus/bts.sqlite (the
         # external bug cross-reference input). Corpus-only: no ledger required.
