@@ -104,10 +104,18 @@ class UploadFile:
     first need not be the one a given upload's ``.dsc`` declares.
     """
 
-    name: str
     sha1: str
     size: int
     names: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        # With no name every kind below is False, which would drop the file from its upload unreported.
+        if not self.names:
+            raise ValueError('an upload file needs at least one name')
+
+    @property
+    def name(self) -> str:
+        return self.names[0]
 
     # What kind of file this is, judged across every name the archive gives it:
     # one name saying so is enough, because the names describe one blob and the
@@ -268,15 +276,13 @@ class SnapshotSource:
             if not isinstance(locations, list) or not locations:
                 return SnapshotFailure('srcfiles', target, 'no file info for %s' % sha1)
             names: list[str] = []
-            sizes: list[int] = []
             for location in locations:
                 name = location.get('name') if isinstance(location, dict) else None
                 size = location.get('size') if isinstance(location, dict) else None
                 if not isinstance(name, str) or not isinstance(size, int) or isinstance(size, bool):
                     return SnapshotFailure('srcfiles', target, 'malformed file info for %s' % sha1)
                 names.append(name)
-                sizes.append(size)
-            files.append(UploadFile(name=names[0], sha1=sha1, size=sizes[0], names=tuple(dict.fromkeys(names))))
+            files.append(UploadFile(sha1=sha1, size=locations[0]['size'], names=tuple(dict.fromkeys(names))))
         return UploadFiles(source_package=source_package, version=version, files=tuple(files))
 
     def fetch_file(self, upload_file: UploadFile, dest_path: str, *,

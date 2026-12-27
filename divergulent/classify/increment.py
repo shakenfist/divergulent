@@ -44,14 +44,9 @@ from __future__ import annotations
 import dataclasses
 import json
 
-# The rule identity recorded on the observation. Bump INCREMENT_VERSION when
-# what an increment means changes -- a different line ceiling, a different set
-# of files compared -- so the old rows are recognisable as the old rule's.
-# Bumping it needs a migration written first: the recorder keys its
-# already-recorded check on the version and supersedes nothing, while the read
-# below ignores the version on purpose, so a bump on its own appends a second
-# row beside a live first one and every re-recorded fingerprint then reads as
-# ambiguous.
+# The rule identity recorded on the observation. Raising INCREMENT_VERSION needs
+# a migration written first: see "Do not just raise the rule version" in
+# docs/increment-observation.md.
 INCREMENT_VERSION = 1
 INCREMENT_KIND = 'increment'
 INCREMENT_OBSERVED_BY = 'increment-crawl'

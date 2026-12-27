@@ -397,18 +397,44 @@ class IdempotenceTestCase(_RecordTestCase):
         self._record(self._pair())
         self.assertEqual(1, self._observation_count())
 
+    def test_another_ceiling_is_not_reported_as_a_conflict(self):
+        self._write_store([_row()])
+        self._record(self._pair())
+        stats = self._record(self._pair(), max_lines=10)
+        self.assertEqual(1, stats.skipped[record.SKIP_RECORDED_DIFFERENTLY])
+        self.assertEqual(0, stats.skipped[record.SKIP_CONFLICTING])
+        self.assertEqual(1, self._observation_count())
+
+    def test_another_diff_for_the_same_pair_is_not_reported_as_a_conflict(self):
+        self._write_store([_row()])
+        self._record(self._pair())
+        stats = self._record(self._pair(), increment=_increment_stub(text=_INCREMENT_TEXT + '+three\n'))
+        self.assertEqual(1, stats.skipped[record.SKIP_RECORDED_DIFFERENTLY])
+        self.assertEqual(1, self._observation_count())
+
+    def _pairs_sharing_a_blob(self):
+        self._write_store([_row(package='alpha'), _row(package='beta')])
+        return _Trees({**self._pair(package='alpha').blobs, **self._pair(package='beta').blobs})
+
+    def test_a_real_conflict_is_still_one_under_another_ceiling(self):
+        self._record(self._pairs_sharing_a_blob())
+        stats = self._record(self._pairs_sharing_a_blob(), max_lines=10)
+        self.assertEqual(1, stats.skipped[record.SKIP_RECORDED_DIFFERENTLY])
+        self.assertEqual(1, stats.skipped[record.SKIP_CONFLICTING])
+
+    def test_a_dry_run_counts_what_a_real_run_does(self):
+        dry = self._record(self._pairs_sharing_a_blob(), dry_run=True)
+        self.assertEqual(0, self._observation_count())
+        real = self._record(self._pairs_sharing_a_blob())
+        self.assertEqual(1, dry.recorded)
+        self.assertEqual((real.recorded, real.skipped, real.evidence_bytes),
+                         (dry.recorded, dry.skipped, dry.evidence_bytes))
+
     def test_a_different_increment_on_a_shared_fingerprint_is_not_piled_on(self):
         # Two pairs whose to-side blobs normalise alike: the fingerprint cannot
         # say which increment is whose, so the first stands and the second is
         # reported rather than appended beside it.
-        self._write_store([_row(package='alpha'), _row(package='beta')])
-        alpha = self._pair(package='alpha')
-        beta = self._pair(package='beta')
-        blobs = dict(alpha.blobs)
-        blobs.update(beta.blobs)
-        trees = _Trees(blobs)
-
-        stats = self._record(trees)
+        stats = self._record(self._pairs_sharing_a_blob())
         self.assertEqual(1, stats.recorded)
         self.assertEqual(1, stats.skipped[record.SKIP_CONFLICTING])
         self.assertEqual(1, self._observation_count())

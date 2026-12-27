@@ -21,8 +21,8 @@ indistinguishable from an upload that genuinely changed nothing.
 
 Recording is idempotent. A second run over the same store appends nothing: a
 pair whose observation is already live under this rule identity is skipped, and
-one already carrying a *different* live increment under the same identity is
-left alone and counted, never overwritten.
+one whose fingerprint already carries a *different* live increment under the
+same identity is left alone and counted, never overwritten.
 
 This is curation-side only. It writes to the ledger, which no client reads, and
 it lives under ``tools/`` so it is not importable as part of the client package.
@@ -83,12 +83,15 @@ SKIP_SAME_BLOB = 'same-blob: both uploads share a blob fingerprint, so no blob c
 SKIP_EMPTY_INCREMENT = 'empty-increment: the rebuilt trees differ in no text'
 SKIP_INCREMENT_FAILED = 'increment-failed: the trees could not be compared'
 SKIP_ALREADY_RECORDED = 'already-recorded: this increment is already live in the ledger'
-SKIP_CONFLICTING = 'conflicting: the fingerprint already carries a different live increment'
+SKIP_RECORDED_DIFFERENTLY = ('recorded-differently: this pair is already live with another line ceiling, '
+                             'counts or diff')
+SKIP_CONFLICTING = "conflicting: the fingerprint already carries another pair's live increment"
 
 SKIP_REASONS = (
     SKIP_ORIG_CHANGED, SKIP_ERROR_ROW, SKIP_NO_PAIRS, SKIP_UNKNOWN_STATE, SKIP_UNCHANGED,
     SKIP_MISSING_UPLOAD, SKIP_UNPACK_FAILED, SKIP_NO_BLOB, SKIP_SEVERAL_BLOBS, SKIP_SAME_BLOB,
-    SKIP_EMPTY_INCREMENT, SKIP_INCREMENT_FAILED, SKIP_ALREADY_RECORDED, SKIP_CONFLICTING)
+    SKIP_EMPTY_INCREMENT, SKIP_INCREMENT_FAILED, SKIP_ALREADY_RECORDED, SKIP_RECORDED_DIFFERENTLY,
+    SKIP_CONFLICTING)
 
 # How many pairs a reason names in the summary. Enough to start looking, few
 # enough that the summary stays a summary.
@@ -286,18 +289,24 @@ def pair_increment(row: dict, *, files_dir: str, workspace: str, max_lines: int 
         reconstruct.remove_tree(scratch)
 
 
-def _live_increment_exists(conn, fingerprint: str) -> bool:
-    """Whether ``fingerprint`` already carries a live increment under this rule identity.
+def _pair_of(detail: str) -> tuple[str | None, str | None, str | None]:
+    """The ``(package, from_version, to_version)`` an increment's ``detail`` names."""
+    fields = increment_mod.detail_fields(detail)
+    return fields.get('source_package'), fields.get('from_version'), fields.get('to_version')
+
+
+def _live_increment_pairs(conn, fingerprint: str) -> set[tuple[str | None, str | None, str | None]]:
+    """The pairs whose increments are live on ``fingerprint`` under this rule identity.
 
     Keyed on exactly what an append would write under -- kind, ``observed_by``
     and rule version together -- so a row this finds is a row this tool would
     otherwise have added beside, and nothing it finds belongs to another rule.
     """
-    return any(obs['kind'] == increment_mod.INCREMENT_KIND
-               and obs['observed_by'] == increment_mod.INCREMENT_OBSERVED_BY
-               and obs['rule_version'] == increment_mod.INCREMENT_VERSION
-               and obs['superseded_at'] is None
-               for obs in ledger_mod.observations_for(conn, fingerprint))
+    return {_pair_of(obs['detail']) for obs in ledger_mod.observations_for(conn, fingerprint)
+            if (obs['kind'] == increment_mod.INCREMENT_KIND
+                and obs['observed_by'] == increment_mod.INCREMENT_OBSERVED_BY
+                and obs['rule_version'] == increment_mod.INCREMENT_VERSION
+                and obs['superseded_at'] is None)}
 
 
 def _state_skip(row: dict) -> str | None:
@@ -343,6 +352,10 @@ def record(store_path: str, ledger_path: str, *, now: str, workspace: str | None
         keys = keys[:limit]
     stats.pairs = len(keys)
 
+    # What a dry run would have appended, which the ledger cannot tell it: without
+    # this it counts two pairs sharing a fingerprint as two rows, not one.
+    unwritten: dict[str, tuple] = {}
+
     conn = ledger_mod.open_ledger(ledger_path)
     os.makedirs(workspace, exist_ok=True)
     progress = Progress(len(keys), enabled=not quiet)
@@ -369,14 +382,24 @@ def record(store_path: str, ledger_path: str, *, now: str, workspace: str | None
                     rule_version=increment_mod.INCREMENT_VERSION,
                     detail=outcome.detail, evidence=outcome.evidence):
                 stats.skip(SKIP_ALREADY_RECORDED, label)
-            elif _live_increment_exists(conn, outcome.fingerprint):
+                progress.step(label)
+                continue
+
+            live = _live_increment_pairs(conn, outcome.fingerprint)
+            if outcome.fingerprint in unwritten:
+                live.add(unwritten[outcome.fingerprint])
+            if _pair_of(outcome.detail) in live:
+                stats.skip(SKIP_RECORDED_DIFFERENTLY, label)
+            elif live:
                 # Two uploads whose blobs normalise alike, in this package or
                 # another: the fingerprint cannot say which increment is
                 # whose, so the one already recorded stands and this one is
                 # reported rather than piled on top of it.
                 stats.skip(SKIP_CONFLICTING, label)
             else:
-                if not dry_run:
+                if dry_run:
+                    unwritten[outcome.fingerprint] = _pair_of(outcome.detail)
+                else:
                     ledger_mod.append_observation(
                         conn, fingerprint=outcome.fingerprint, kind=increment_mod.INCREMENT_KIND,
                         detail=outcome.detail, evidence=outcome.evidence,

@@ -131,7 +131,8 @@ printed in the summary with a few example packages:
 | `empty-increment` | the rebuilt trees differ in no text |
 | `increment-failed` | the trees could not be compared |
 | `already-recorded` | this increment is already live in the ledger |
-| `conflicting` | the fingerprint already carries a different live increment |
+| `recorded-differently` | this pair's increment is already live with another line ceiling, counts or diff, which is how every recorded pair reads after a change of `--max-lines` |
+| `conflicting` | the fingerprint already carries another pair's live increment |
 
 The counts sum to the pairs not recorded, and the tool exits non-zero if they
 do not: a pair quietly dropped would be indistinguishable from an upload that
@@ -148,4 +149,5 @@ Appending is idempotent: a pair whose observation is already live under this
 rule identity is skipped, and nothing is ever superseded. A second run over the
 same store appends no row, so an interrupted run is resumed by running it
 again. Each observation is committed as it is appended, which is what makes
-that true of a run killed halfway.
+that true of a run killed halfway. A second run with a different `--max-lines`
+appends nothing either, and does not re-cut the diffs already recorded.

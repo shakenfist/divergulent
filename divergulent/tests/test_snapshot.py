@@ -73,7 +73,7 @@ def _upload_file(name):
     payload = _fixture_bytes(name)
     digest = hashlib.sha1(payload).hexdigest()
     assert digest == _provenance(name)['origin']['source_file_sha1'], name
-    return UploadFile(name=name, sha1=digest, size=len(payload), names=(name,))
+    return UploadFile(sha1=digest, size=len(payload), names=(name,))
 
 
 def _upload_names(version):
@@ -261,6 +261,9 @@ class UploadFilesTestCase(FixtureBackedTestCase):
                          {entry.name: entry.size for entry in files.files})
         self.assertEqual(24085 + 1826 + 40096, files.total_bytes)
 
+    def test_a_file_with_no_name_is_refused(self):
+        self.assertRaises(ValueError, UploadFile, sha1='a' * 40, size=1, names=())
+
     def test_roles_are_read_off_the_names(self):
         files = self.source_for('2.3-46').upload_files('anacron', '2.3-46')
         self.assertEqual('anacron_2.3-46.dsc', files.dsc.name)
@@ -381,7 +384,7 @@ class FetchFileTestCase(FixtureBackedTestCase):
 
     def test_a_body_larger_than_declared_is_refused(self):
         """The limit holds against the bytes that arrive, not only the declared size."""
-        understated = UploadFile(name=self.name, sha1=self.file.sha1, size=10, names=(self.name,))
+        understated = UploadFile(sha1=self.file.sha1, size=10, names=(self.name,))
         result = SnapshotSource(self.client()).fetch_file(understated, self.dest, max_bytes=100)
         self.assertIsInstance(result, SnapshotFailure)
         self.assertIn('over the 100 byte limit', result.detail)
@@ -467,7 +470,7 @@ class NeverRaisesTestCase(ScratchTestCase):
 
     def test_all_three_operations_degrade_to_a_failure(self):
         source = SnapshotSource(FakeHttp())
-        missing = UploadFile(name='anacron_2.3-46.dsc', sha1='a' * 40, size=1826, names=('anacron_2.3-46.dsc',))
+        missing = UploadFile(sha1='a' * 40, size=1826, names=('anacron_2.3-46.dsc',))
         results = [source.versions('anacron'),
                    source.upload_files('anacron', '2.3-46'),
                    source.fetch_file(missing, os.path.join(

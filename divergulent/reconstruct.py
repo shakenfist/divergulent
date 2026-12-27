@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import lzma
 import os
 import shutil
@@ -453,15 +454,15 @@ def tree_increment(from_tree: str, to_tree: str, *,
         if _has_nul(before) or _has_nul(after):
             binary.append(name)
             continue
-        if truncated:
-            # The text is already full. The walk goes on because a binary
-            # file's name costs nothing to report and is wanted whole.
-            continue
         outcome = _unified_diff(name, before, after, run=run)
         if isinstance(outcome, ReconstructionFailure):
             return outcome
         if outcome is None:
             binary.append(name)
+            continue
+        if truncated:
+            # Still compared, because only diff can say whether it is binary
+            # and those names are reported whole.
             continue
         if max_lines is not None and len(lines) + len(outcome) > max_lines:
             lines.extend(outcome[:max(max_lines - len(lines), 0)])
@@ -585,7 +586,7 @@ def _unified_diff(name: str, before: str, after: str, *,
     scratch directory's and a timestamp. Each side is labelled with the file's
     path in the upload, or ``/dev/null`` where that upload does not have it,
     which is the convention a reader already knows and is what a normaliser
-    strips.
+    strips. The path is the archive's to choose, so it is made printable first.
 
     The bytes are decoded rather than carried, because the text is destined for
     a normaliser and a hash, both of which work on characters. An undecodable
@@ -594,9 +595,10 @@ def _unified_diff(name: str, before: str, after: str, *,
     over it is still stable, and the alternative is losing the whole file's
     difference over one byte of it.
     """
+    label = _printable_name(name)
     arguments = [DIFF, '-u',
-                 '--label', name if before != _EMPTY_FILE else _EMPTY_FILE,
-                 '--label', name if after != _EMPTY_FILE else _EMPTY_FILE,
+                 '--label', label if before != _EMPTY_FILE else _EMPTY_FILE,
+                 '--label', label if after != _EMPTY_FILE else _EMPTY_FILE,
                  '--', before, after]
     try:
         result = run(arguments, timeout=DIFF_TIMEOUT_SECONDS)
@@ -615,6 +617,18 @@ def _unified_diff(name: str, before: str, after: str, *,
     if any(line.startswith('Binary files ') for line in lines):
         return None
     return lines
+
+
+def _printable_name(name: str) -> str:
+    """``name`` as it can stand on one line, quoted and escaped if it could not otherwise.
+
+    ``diff`` prints a label verbatim, so a line break in a file's name would
+    forge records of the diff: change lines under another file's header, or the
+    message that marks a file binary. Every unprintable character is escaped
+    and not only the newline, because a normaliser also breaks lines at the
+    likes of a form feed or U+2028.
+    """
+    return name if name.isprintable() else json.dumps(name)
 
 
 def _without_a_contentless_tail(lines: list[str]) -> list[str]:

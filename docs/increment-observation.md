@@ -107,7 +107,11 @@ Increments are curation-side. No client command computes or reads one, and the
 published classification bundle gains no key and no schema change: the bundle
 exporter drops raw evidence and takes nothing from increment observations. They
 are part of the ledger, and so of the ledger's own
-[text export](patch-classification.md).
+[text export](patch-classification.md), which carries evidence inline. Rows are
+sharded by the week they were observed, so all 393 land in one week's shard and
+add at least their 8.3 MiB to it, against a largest shard near 20 MB and
+GitHub's push warning at 50 MB. Recording many more in one week needs that sum
+done first.
 
 ## Do not just raise the rule version
 

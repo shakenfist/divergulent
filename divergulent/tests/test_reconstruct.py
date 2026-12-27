@@ -735,6 +735,36 @@ class TreeIncrementTestCase(ScratchTestCase):
         self.assertTrue(increment.truncated)
         self.assertEqual(('z.png',), increment.binary_files)
 
+    def test_a_file_only_diff_calls_binary_is_still_named_after_the_cut(self):
+        before, after = self.tree_pair({'a.c': b'one\n', 'z': b'one\n'}, {'a.c': b'two\n', 'z': b'two\n'})
+
+        def run(arguments, **kwargs):
+            if arguments[-1].endswith('z'):
+                return subprocess.CompletedProcess(arguments, 1, b'Binary files z and z differ\n', b'')
+            return subprocess.CompletedProcess(arguments, 1, b'--- a.c\n+++ a.c\n@@ -1 +1 @@\n-one\n+two\n', b'')
+
+        increment = reconstruct.tree_increment(before, after, run=run, max_lines=4)
+        self.assertTrue(increment.truncated)
+        self.assertEqual(('z',), increment.binary_files)
+
+    def test_a_file_name_cannot_forge_a_record(self):
+        # Every character str.splitlines breaks at, since a normaliser reads the text with it.
+        for separator in ('\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029'):
+            for forged in ('+rm -rf x', '--- other.c', 'Binary files a and b differ', 'Only in x: y'):
+                name = 'evil' + separator + forged
+                increment = self.increment({name: b'one\n'}, {name: b'two\n'})
+                records = increment.text.splitlines()
+                self.assertEqual((), increment.binary_files)
+                self.assertEqual(5, len(records), repr(name))
+                self.assertTrue(records[0].startswith('--- "evil'), records[0])
+                self.assertTrue(records[1].startswith('+++ "evil'), records[1])
+                self.assertEqual(['-one', '+two'], records[3:])
+
+    def test_a_printable_file_name_is_shown_as_it_is(self):
+        for name in ('a b.c', 'dev-foo\\x2dbar.swap', 'na\u00efve.c'):
+            increment = self.increment({name: b'one\n'}, {name: b'two\n'})
+            self.assertEqual('--- ' + name, increment.text.split('\n')[0])
+
     def test_a_file_without_a_trailing_newline_says_so(self):
         increment = self.assertAgreesWithTheCounts({'main.c': b'one\ntwo'}, {'main.c': b'one\nTWO'})
         self.assertEqual(2, increment.text.count('\\ No newline at end of file'))
