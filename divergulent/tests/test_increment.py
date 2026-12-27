@@ -1,17 +1,28 @@
-"""Tests for divergulent.classify.increment -- the increment observation's read side.
+"""Tests for divergulent.classify.increment -- the increment observation and its review.
 
 Offline. Every ledger is this test's own, created fresh in a temporary directory
 and populated with ``append_observation`` directly, so no test needs a corpus, a
 rule engine or the shared curation ledger.
+
+The last two cases are the reviewer-facing integration, and they live here rather
+than in the front-ends' own test modules so the increment's read side, its
+rendering and its two front-ends are read together.  They borrow the CLI and web
+fixtures from those modules; the web fixture already borrows the CLI's.
 """
+import contextlib
+import io
 import json
 import os
+import sys
 import tempfile
 
 import testtools
 
 from divergulent.classify import increment as increment_mod
 from divergulent.classify import ledger as ledger_mod
+from divergulent.classify import review as review_mod
+from divergulent.tests import test_review
+from divergulent.tests import test_review_web
 
 
 WHEN = '2026-12-27T00:00:00Z'
@@ -22,6 +33,27 @@ DIFF = ('--- src/main.c\n'
         '@@\n'
         '-one\n'
         '+two\n')
+# A second upload's increment, for the revert case where one fingerprint carries two.
+OTHER_DIFF = ('--- src/other.c\n'
+              '+++ src/other.c\n'
+              '@@\n'
+              '-three\n'
+              '+four\n')
+DETAIL_FIELDS = {'source_package': 'alpha', 'from_version': '1.0-1', 'to_version': '1.0-2',
+                 'added': 2, 'removed': 1, 'binary_files': 0, 'max_lines': 5000,
+                 'truncated': False}
+SIZE_LINE = 'alpha 1.0-1..1.0-2: +2 -1 (3 changed), 0 binary files'
+OTHER_SIZE_LINE = 'alpha 1.0-2..1.0-4: +2 -1 (3 changed), 0 binary files'
+
+
+def seed_increment(conn, fingerprint, *, evidence=DIFF, **overrides):
+    """Append one live increment observation on ``fingerprint``, through the real API."""
+    fields = dict(DETAIL_FIELDS, **overrides)
+    ledger_mod.append_observation(
+        conn, fingerprint=fingerprint, kind=increment_mod.INCREMENT_KIND,
+        detail=increment_mod.detail_for(**fields), evidence=evidence,
+        observed_by=increment_mod.INCREMENT_OBSERVED_BY,
+        rule_version=increment_mod.INCREMENT_VERSION, observed_at=WHEN, commit=True)
 
 
 class IncrementLedgerTestCase(testtools.TestCase):
@@ -43,10 +75,7 @@ class IncrementLedgerTestCase(testtools.TestCase):
         os.rmdir(directory)
 
     def _detail(self, **overrides):
-        fields = {'source_package': 'alpha', 'from_version': '1.0-1', 'to_version': '1.0-2',
-                  'added': 2, 'removed': 1, 'binary_files': 0, 'max_lines': 5000, 'truncated': False}
-        fields.update(overrides)
-        return increment_mod.detail_for(**fields)
+        return increment_mod.detail_for(**dict(DETAIL_FIELDS, **overrides))
 
     def _append(self, *, fingerprint=FINGERPRINT, detail=None, evidence=DIFF,
                 kind=None, observed_by=None, rule_version=None, superseded_at=None):
@@ -187,3 +216,137 @@ class SummaryTestCase(IncrementLedgerTestCase):
         self.assertIn('2 live increments share this fingerprint', summary)
         self.assertIn('alpha 1.0-2..1.0-4: +2 -1 (3 changed), 0 binary files', summary)
         self.assertIn('alpha 1.0-1..1.0-2: +2 -1 (3 changed), 0 binary files', summary)
+
+
+class BlocksTestCase(IncrementLedgerTestCase):
+    """The shape the front-ends iterate, and the note they share."""
+
+    def _blocks(self):
+        return increment_mod.review_blocks(
+            increment_mod.live_increment_for(self.conn, FINGERPRINT))
+
+    def test_no_increment_is_no_blocks_and_no_note(self):
+        self.assertEqual((), increment_mod.review_blocks(None))
+        self.assertIsNone(increment_mod.ambiguity_note(None))
+
+    def test_one_increment_is_one_block_carrying_its_size_and_diff(self):
+        self._append()
+        blocks = self._blocks()
+        self.assertEqual(1, len(blocks))
+        self.assertEqual(SIZE_LINE, blocks[0]['size'])
+        self.assertEqual(DIFF, blocks[0]['diff'])
+        self.assertEqual(increment_mod.INCREMENT_VERSION, blocks[0]['rule_version'])
+        self.assertEqual(WHEN, blocks[0]['observed_at'])
+        self.assertIsNone(increment_mod.ambiguity_note(
+            increment_mod.live_increment_for(self.conn, FINGERPRINT)))
+
+    def test_every_live_increment_gets_a_block_and_the_note_counts_them(self):
+        self._append(detail=self._detail(from_version='1.0-2', to_version='1.0-4'),
+                     evidence=OTHER_DIFF)
+        self._append()
+        blocks = self._blocks()
+        self.assertEqual([OTHER_SIZE_LINE, SIZE_LINE], [block['size'] for block in blocks])
+        self.assertEqual([OTHER_DIFF, DIFF], [block['diff'] for block in blocks])
+        self.assertIn('2 live increments share this fingerprint', increment_mod.ambiguity_note(
+            increment_mod.live_increment_for(self.conn, FINGERPRINT)))
+
+    def test_a_row_with_no_evidence_carries_no_diff(self):
+        self._append(evidence=None)
+        self.assertIsNone(self._blocks()[0]['diff'])
+
+
+def _paged_view(context):
+    """The whole paged CLI review view for ``context`` -- exactly what a reviewer sees.
+
+    ``_interactive_ask`` pages through ``_page``, which prints when stdout is not a TTY
+    (it never is under the runner), so capturing stdout captures the view.  stdin is
+    scripted so the verdict prompt returns at once.
+    """
+    original_stdin = sys.stdin
+    sys.stdin = io.StringIO('defer\n')
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer):
+            review_mod._interactive_ask(context, blind=True)
+    finally:
+        sys.stdin = original_stdin
+    return buffer.getvalue()
+
+
+class CliReviewViewTestCase(test_review.ReviewFixture, testtools.TestCase):
+    """The CLI pager view: the increment beside the blob, or the view exactly as it was."""
+
+    def _view(self, seeds=()):
+        conn, corpus_dir, index_path, fp_hex = self._setup()
+        for evidence, overrides in seeds:
+            seed_increment(conn, fp_hex, evidence=evidence, **overrides)
+        context = review_mod.build_review_context(
+            conn, corpus_dir, index_path, fingerprint=fp_hex,
+            fetch=test_review._recording_fetch()[0])
+        return context, _paged_view(context)
+
+    def test_the_increment_size_sits_beside_the_blobs_and_its_diff_is_readable(self):
+        _context, view = self._view([(DIFF, {})])
+        self.assertIn('files changed:', view)
+        self.assertIn('  ' + SIZE_LINE, view)
+        # The increment diff is on the page to read ...
+        self.assertIn('+two', view)
+        # ... and the blob it was cut from is still there in full underneath it.
+        self.assertIn('char buf[4096]', view)
+        self.assertLess(view.index(SIZE_LINE), view.index('char buf[4096]'))
+
+    def test_every_live_increment_is_shown_under_the_note(self):
+        _context, view = self._view([(OTHER_DIFF, dict(from_version='1.0-2', to_version='1.0-4')),
+                                     (DIFF, {})])
+        self.assertIn('2 live increments share this fingerprint', view)
+        self.assertIn(OTHER_SIZE_LINE, view)
+        self.assertIn(SIZE_LINE, view)
+        self.assertIn('+four', view)
+        self.assertIn('+two', view)
+
+    def test_a_row_with_no_diff_says_so_rather_than_showing_a_blank(self):
+        _context, view = self._view([(None, {})])
+        self.assertIn('(this increment recorded no diff)', view)
+
+    def test_a_fingerprint_with_no_increment_renders_as_it_did_before(self):
+        context, view = self._view()
+        # The formatter is the view's only insertion point, so an empty list from it
+        # is what makes this view byte-identical to the pre-increment one.
+        self.assertEqual([], review_mod._format_increment(context))
+        self.assertNotIn('increment', view.lower())
+        self.assertIn('char buf[4096]', view)
+
+
+class WebReviewViewTestCase(test_review_web.ReviewWebFixture, testtools.TestCase):
+    """The web review page: the same facts as the CLI, in the markup this UI uses."""
+
+    def _page(self, seeds=()):
+        client, conn, fp_hex = self._client()
+        for evidence, overrides in seeds:
+            seed_increment(conn, fp_hex, evidence=evidence, **overrides)
+        return client.get('/review/' + fp_hex).get_data(as_text=True)
+
+    def test_the_increment_size_and_diff_are_on_the_page_with_the_blob(self):
+        page = self._page([(DIFF, {})])
+        self.assertIn('Files changed', page)
+        self.assertIn(SIZE_LINE, page)
+        self.assertIn('+two', page)
+        self.assertIn('char buf[4096]', page)
+        self.assertLess(page.index(SIZE_LINE), page.index('Diff in upstream context'))
+
+    def test_every_live_increment_is_on_the_page_under_the_note(self):
+        page = self._page([(OTHER_DIFF, dict(from_version='1.0-2', to_version='1.0-4')),
+                           (DIFF, {})])
+        self.assertIn('2 live increments share this fingerprint', page)
+        self.assertIn(OTHER_SIZE_LINE, page)
+        self.assertIn(SIZE_LINE, page)
+        self.assertIn('+four', page)
+        self.assertIn('+two', page)
+
+    def test_a_row_with_no_diff_says_so_rather_than_showing_a_blank(self):
+        self.assertIn('(this increment recorded no diff)', self._page([(None, {})]))
+
+    def test_a_fingerprint_with_no_increment_renders_as_it_did_before(self):
+        page = self._page()
+        self.assertNotIn('ncrement', page)
+        self.assertIn('char buf[4096]', page)

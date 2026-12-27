@@ -403,6 +403,34 @@ scratchpad, and criterion 8's two-run idempotence check was demonstrated there:
 fingerprints. That satisfies what the criterion tests, which is idempotence,
 without writing to state this phase does not own.
 
+**4d was split, and the source-size ratchet is why.** The plan's row assumed the
+increment could simply be shown where a reviewer meets the blob. It cannot
+without a decision: `tools/source-size-ratchet.py` exits 1 when a file grows
+past its baseline, and `tools/source-size-baseline` pinned
+`divergulent/classify/review.py` at exactly 1755 lines and `review_web.py` at
+exactly 1510, so neither could gain a line. Open issue #188 is about those two
+files. The read side needed no answer and ran first; the integration waited.
+Michael's decision was to raise the baselines and integrate, so `review.py` is
+now baselined at 1790 and `review_web.py` at 1530 — the true counts, with the
+ratchet exiting 0 against them.
+
+The two baselined *test* files were left alone: every new test went into
+`divergulent/tests/test_increment.py`, borrowing the front-ends' existing
+fixtures rather than growing `test_review.py` or `test_review_web.py`. Decision
+12 held — `triage_driver.py`, `reviewability.py`, `classification_bundle.py`,
+`export.py` and all three version constants are untouched, and a shared-CSS
+selector added for the web increment block was reverted so that a page carrying
+no increment is byte-identical rather than merely similar.
+
+**A version bump would make every recorded fingerprint read as ambiguous.** The
+recorder keys its idempotence check on `rule_version` and nothing supersedes;
+the reader deliberately ignores `rule_version`, because an increment measured
+under an older rule is still the increment that was measured. Raising
+`INCREMENT_VERSION` would therefore append a second row beside a live first one
+and the reader would report the pair as ambiguous. Recorded rather than fixed:
+no second rule version exists to test a migration against, and the right
+behaviour is a question for whoever changes what an increment means.
+
 **A strictness change kept deliberately.** 4a now validates every location of
 a hash rather than only the first, so a malformed later location fails the
 upload where it was previously ignored. This was not asked for. It is kept

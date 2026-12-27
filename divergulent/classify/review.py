@@ -55,6 +55,7 @@ from dataclasses import dataclass
 
 from divergulent.classify import fingerprint as fp
 from divergulent.classify import generated as generated_mod
+from divergulent.classify import increment as increment_mod
 from divergulent.classify import ledger as ledger_mod
 from divergulent.classify import measure
 from divergulent.classify import terminal as terminal_mod
@@ -722,6 +723,11 @@ class ReviewContext:
     common case: nothing claimed generation.  A mark is a CLAIM, never a verdict; the view
     built from these tags marked files so a huge patch's story is legible, and never hides
     one or presumes it benign.
+
+    ``increment`` is the fingerprint's live increment observations -- what one upload
+    changed upstream, against a blob that restates every upload's work -- and ``None`` for
+    a fingerprint carrying none.  Reported, never routed on: a fingerprint carrying an
+    increment is queued, banded and prioritised exactly as it was without one.
     """
 
     fingerprint: str
@@ -746,6 +752,7 @@ class ReviewContext:
     generated_detail: str | None = None
     generated_paths: frozenset[str] = frozenset()
     generated_residue: tuple[int, int] | None = None
+    increment: increment_mod.IncrementReport | None = None
 
 
 @dataclass(frozen=True)
@@ -862,7 +869,8 @@ def build_review_context(conn: sqlite3.Connection, corpus_dir: str, index_path: 
         package_description=_package_description(index_path, source_package),
         generated_detail=generated_detail,
         generated_paths=generated_paths,
-        generated_residue=generated_residue)
+        generated_residue=generated_residue,
+        increment=increment_mod.live_increment_for(conn, fingerprint))
 
 
 def record_review_verdict(conn: sqlite3.Connection, item: sqlite3.Row,
@@ -1376,6 +1384,32 @@ def _format_generated_summary(context: ReviewContext, stats: list[FileStat]) -> 
     return lines
 
 
+def _format_increment(context: ReviewContext) -> list[str]:
+    """The increment's size beside the blob's totals, and the increment diff itself.
+
+    EMPTY for a fingerprint carrying no increment, so such a view is byte-identical to the
+    one this tool rendered before increments existed.  Where there is one, the reviewer
+    reads what a single upload changed beside the size of the blob that restates every
+    upload's work; the blob still follows in full, because it is what the package carries.
+
+    Every live increment is rendered, under the note naming the ambiguity: one fingerprint
+    can be the to-side of two uploads, and showing one would put another upload's work in
+    front of a reviewer with nothing on screen to say so.
+    """
+    blocks = increment_mod.review_blocks(context.increment)
+    if not blocks:
+        return []
+    lines = ['increment: what one upload changed upstream (the diff below is every upload)']
+    note = increment_mod.ambiguity_note(context.increment)
+    if note is not None:
+        lines.append(note)
+    for block in blocks:
+        lines.append('  ' + block['size'])
+        lines.append(block['diff'] if block['diff'] else '  (this increment recorded no diff)')
+    lines.append('-' * 78)
+    return lines
+
+
 def _assignable_categories() -> tuple[str, ...]:
     """The categories a human reviewer may assign -- the FULL category enum.
 
@@ -1513,6 +1547,7 @@ def _interactive_ask(context: ReviewContext, *, blind: bool = True) -> str:
         file_lines[1:1] = _format_generated_summary(context, stats)
         view.extend(file_lines)
         view.append('-' * 78)
+    view.extend(_format_increment(context))
     view.append(context.context_view)
     view.append('-' * 78)
     _page('\n'.join(view))

@@ -180,15 +180,50 @@ def size_line(observation: IncrementObservation) -> str:
     return line
 
 
+def ambiguity_note(report: IncrementReport | None) -> str | None:
+    """What a reviewer must be told when one fingerprint carries several live increments.
+
+    ``None`` when there is nothing to warn about, which is every fingerprint with
+    one increment and every fingerprint with none. One wording for every
+    front-end: a reviewer who meets this case in the pager and in the web UI is
+    told the same thing, because the two renderings cannot differ about whether
+    the ledger knows which upload an increment belongs to.
+    """
+    if report is None or not report.ambiguous:
+        return None
+    return ('%d live increments share this fingerprint; the ledger cannot say which upload each '
+            'belongs to' % len(report.observations))
+
+
+def review_blocks(report: IncrementReport | None) -> tuple[dict, ...]:
+    """One block per live increment -- its size line and its diff -- for a front-end to render.
+
+    Empty for a fingerprint carrying no increment, so a front-end that iterates
+    this renders nothing at all for the common case. Every row is a block:
+    iterating is what keeps a reviewer from being shown one increment out of
+    several as though it were the increment, which is why no accessor picks one.
+
+    ``diff`` is the increment text or ``None`` where the row carries no evidence;
+    a front-end says so rather than rendering an empty reading pane.
+    """
+    if report is None:
+        return ()
+    return tuple({'size': size_line(observation),
+                  'diff': observation.diff,
+                  'rule_version': observation.rule_version,
+                  'observed_at': observation.observed_at}
+                 for observation in report.observations)
+
+
 def size_summary(report: IncrementReport) -> str:
     """An increment report as text: one size line, or several under a line naming the ambiguity.
 
     Rendering is kept apart from retrieval so a caller that wants the diff, or
     the counts as numbers, does not go through text to reach them.
     """
-    if not report.ambiguous:
+    note = ambiguity_note(report)
+    if note is None:
         return size_line(report.observations[0])
-    lines = ['%d live increments share this fingerprint; the ledger cannot say which upload each '
-             'belongs to' % len(report.observations)]
+    lines = [note]
     lines.extend('  ' + size_line(observation) for observation in report.observations)
     return '\n'.join(lines)
