@@ -290,7 +290,7 @@ independent of this plan.
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
 | 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
-| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | | In progress | |
+| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | A snapshot.debian.org adapter, tree reconstruction through `dpkg-source -x`, and a budgeted resumable crawl, which ran for 11 h 53 m over 153 packages and 4,102 uploads for 2.95 GB. 3,950 pairs measured: 2,366 deltas of which 1,107 are exactly zero, 1,380 moved origs, 203 errors. Two fail-open digest bugs were found by running it and fixed before it landed. The 64 MiB response cap became issue #184. | Complete | f6bb809 |
 | 4. Increment fingerprinting & verdict reuse | | | Not started | |
 | 5. Baseline & anomaly observation | | | Not started | |
 | 6. Push audit | - | | Not started | |
@@ -393,6 +393,21 @@ independent of this plan.
   their names: fetch those thirteen and check whether each is a whole-delta
   diff. Only then is it worth deciding whether the predicate should widen,
   which it should not do on names alone.
+- Items declined across pull request #185's three review rounds, recorded here
+  because they lived only in that pull request's comment thread, which is the
+  one place nobody reads again. **Move `.dsc` parsing out of the snapshot
+  adapter** into its own module — a module-boundary change rather than a
+  defect, and better done when a second archive adapter exists to share it.
+  **Restate the plan's amended done-criteria** in their amended form — declined
+  because a plan is a dated artefact and the record of *why* a criterion
+  changed is exactly the lesson-not-to-repeat the comment rule preserves.
+  Earlier rounds' declines are also only in that thread. Neither blocks a
+  later phase.
+- **Stream a large response to disk** (issue #184). Two bounds stop a package
+  being measured, not one: the 64 MiB buffered-response cap refuses 98 pairs,
+  and the 256 MiB unpack bound fails a further 37, both in `mono` and
+  `ncbi-tools6`. Neither package is wholly unmeasured — `mono` has 78 deltas
+  and 53 moved origs recorded, `ncbi-tools6` 16 and 22.
 - Items from pull request #174's final automated review, which arrived after
   the last commit and merged undispositioned (see phase 1's close-out notes):
   share the header/diff split rather than duplicating `record.py`'s copy; stop
