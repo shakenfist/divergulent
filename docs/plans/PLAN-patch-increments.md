@@ -82,8 +82,15 @@ entirely, which is why several uploads read zero — they changed only packaging
 | 2.3-53 → 2.3-53.1 | 183 | 1,221 | 1,404 |
 
 Excluding the malicious and remedial uploads, anacron's upstream source changes
-by a **median of 0 and a maximum of 40** lines per upload. The backdoor upload
-changed 1,688 — a ~42× outlier against the package's own history.
+by a **median of 0 and a maximum of 40** lines per upload *within the window
+above*. The backdoor upload changed 1,688, a ~42× outlier against that window.
+
+**Phase 5 measured the full history and found this overstated.** Across all 48
+of anacron's deltas the package also has uploads of 338, 332 and 105 lines, so
+the backdoor is about **5×** its own record rather than 42×. The median of 0
+holds. This is the difference between an obvious outlier and a merely large
+upload, and it is the strongest single argument against the threshold rule that
+phase 5 went on to decline.
 
 The signal is therefore not absolute patch size, which says anacron is
 permanently large and says it every single upload. It is **upstream-source
@@ -260,7 +267,7 @@ depend on anyone's later behaviour, land before the crawl that does.
 | 2. **Opacity signal** | Stop collapsed-blob packages scoring as *tidy*. A predicate over the patch names the source adapter already holds, published as a bundle field and surfaced on the divergence axis. No new fetching. |
 | 3. **Increment reconstruction** | Fetch each upload's `.dsc`, `.debian.tar.xz` and orig tarball from snapshot, reconstruct trees with `dpkg-source`, compute per-upload upstream-source deltas. Offline-testable against recorded fixtures. |
 | 4. **Increment review** | Make the increment the thing a reviewer reads, instead of the whole collapsed blob. Recorded as a ledger observation on the upload's blob fingerprint. |
-| 5. **Baseline & anomaly observation** | Per-package change-rate distribution; observe departures from it. **Gated** — see below. |
+| 5. **Increment reachability** | Record the increments into the real ledger and make one findable by package, not only by a blob fingerprint the corpus does not hold. Show the package's own distribution as context where its blob is reviewed. **The anomaly detector is declined** — see below. |
 | 6. **Push audit** | Run `PUSH-AUDIT.md` over the accumulated diff of phases 1–5. |
 
 **Why this order.** Phase 2 is the honest fix and is nearly free: these 116
@@ -283,6 +290,31 @@ reviewed at all. If they are not, phase 5 is declined in writing and the plan
 closes at phase 4 — a smaller finished plan being worth more than a larger
 abandoned one.
 
+**The gate was tested on 2026-12-28 and its evidence split.** The machine
+tiers are alive — 61,430 live heuristic and 28,555 live LLM decisions, both
+with rows written that day, and 63 of the 156 census blob fingerprints carry a
+live LLM verdict. Human review is not: 424 human decisions in all, **none
+since 2026-10-05**, the monthly series running 169 in September and 8 in
+October before stopping. Since the gate's own wording is "a human *or model*",
+it is met by the model tier and failed by the human one.
+
+Two findings then decided the shape of the phase. The real ledger held **no
+increment observations at all**, so phase 4's machinery had never fed a
+reviewer. And `corpus/fingerprints.sqlite` holds **exactly one version per
+package** across all 18,821 — it describes trixie — while an increment is
+keyed on the to-side blob of a *historical* upload pair. The two key spaces
+meet at one point per package, so only 57 of phase 4's 393 increments have a
+fingerprint the ledger holds. The detector's output would have been
+unreachable before anyone decided whether to read it.
+
+So the detector is declined and the phase re-aimed at reachability, which is
+neither of the two outcomes this paragraph anticipated. What the declination
+rests on is in phase 5's plan: a defensible rule flags 269 of 1,243 non-zero
+uploads across 63 packages, only 23 of those flags reach a fingerprint the
+ledger knows, the corpus carries no label beyond anacron so no false-positive
+rate is measurable, and the malicious anacron upload is about 5× its own
+package's record rather than the 42× this document first claimed.
+
 Phase 1 is first because the others cannot be validated without it. An anomaly
 detector with no known true positive cannot be calibrated, and the corpus's
 malicious base rate is zero — which is also a standing gap for the LLM tier,
@@ -296,7 +328,7 @@ independent of this plan.
 | 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
 | 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | A snapshot.debian.org adapter, tree reconstruction through `dpkg-source -x`, and a budgeted resumable crawl, which ran for 11 h 53 m over 153 packages and 4,102 uploads for 2.95 GB. 3,950 pairs measured: 2,396 deltas of which 1,124 are exactly zero, 1,380 moved origs, 173 errors — as re-measured after phase 4a's re-crawl, which the original figures of 2,366 / 1,107 / 203 predate. Two fail-open digest bugs were found by running it and fixed before it landed. The 64 MiB response cap became issue #184. | Complete | f6bb809 |
 | 4. Increment review | [PLAN-patch-increments-phase-04-increment-review.md](PLAN-patch-increments-phase-04-increment-review.md) | The increment recorded as a ledger observation on the to-side blob and rendered in both review front-ends, with a page with no increment left byte-identical. 393 observations over 3,950 pairs, 8.3 MiB of evidence. The phase disproved its own decision 2: a revert restores an earlier blob exactly, so a fingerprint is not an identity across a history, and the recorder fails closed on it. Phase 3's `locations[0]` defect was found and fixed, recovering 30 of `ilisp`'s 35 pairs for 0 bytes fetched. | Complete | aa93d70 |
-| 5. Baseline & anomaly observation | | | Not started | |
+| 5. Increment reachability | [PLAN-patch-increments-phase-05-increment-reach.md](PLAN-patch-increments-phase-05-increment-reach.md) | | In progress | |
 | 6. Push audit | - | | Not started | |
 
 ## Success criteria
@@ -518,10 +550,12 @@ None yet. Issues to be aware of while planning:
 - **PLAN-maintenance-health.md** — a sibling signal in intent: both ask whether
   a package is well-tended, this one of a single upload rather than of the
   package's era. **It is not in this tree.** The survey confirmed it is absent
-  from `docs/plans/` and from `docs/plans/index.md`; it exists only on an
-  unpushed `maintenance-health` branch. The advice to reuse a shared
-  baseline/corpus-delta helper from it is therefore unactionable until that
-  branch lands, and phase 5 must not be planned around it.
+  from `docs/plans/` and from `docs/plans/index.md`; it exists only on the
+  `maintenance-health` branch, which is pushed (`origin/maintenance-health`
+  exists) but not merged, and carries plan documents rather than helper code.
+  The advice to reuse a shared baseline/corpus-delta helper from it is
+  therefore unactionable until that branch lands, and phase 5 was not planned
+  around it.
 - **PLAN-release-1.0.md** (In progress) — unaffected. Nothing here changes the
   client's default behaviour in a way 1.0 depends on. Phase 2 does add an optional
   per-entry key to the bundle, deliberately without bumping either schema
