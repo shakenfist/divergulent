@@ -268,10 +268,9 @@ copy lives in shakenfist/development at
     `PUSH-AUDIT.md` exists at the repository root and is
     referenced from `AGENTS.md`, so the final phase runs it
     rather than explaining its absence. Every diff command in
-    it is written against `develop...HEAD`, this project's
-    default branch: a stale local `develop` silently widens the
-    audit to unrelated history, so fetch before starting, or
-    read it as `origin/develop...HEAD`.
+    it reads `"${AUDIT_RANGE:-origin/develop...HEAD}"`: fetch
+    before starting, and set `AUDIT_RANGE` from a recorded
+    landing to audit work that has already merged.
 
 <!-- shared-block: plan-phase-landing v2 -->
 Phase landing (shared block; do not edit -- the canonical copy
