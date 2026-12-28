@@ -105,6 +105,8 @@ if [ ! -f "$CONTROL/report.json" ]; then
     exit 1
 fi
 
+# Known embedded-languages deferral (see PUSH-AUDIT.md): move this parse out
+# when the script is next edited. Not an audit-ok: case.
 found=$(python3 -c "
 import json
 

@@ -112,7 +112,8 @@ Start with the mechanical sweep on the diff:
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(TODO|FIXME|HACK|XXX)\b'
 
 # New `# noqa`, `# type: ignore`, `pragma: no cover`, `# shellcheck disable` or `audit-ok:`
-git diff develop...HEAD -- '*.py' '*.sh' '.github/workflows/*' 'Dockerfile*' 'Makefile' | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:|# shellcheck disable)'
+git diff develop...HEAD -- '*.py' '*.sh' '.github/**' '**/Dockerfile*' '**/Makefile' \
+  | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:|# shellcheck disable)'
 
 # Unsafe parsing of remote data (this tool parses a lot of it)
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
@@ -184,7 +185,7 @@ Add the judgment-level review on the diff
   is a finding. Uncertainty must remain visible in the
   output.
 - **Triage the mechanical findings:** for each
-  TODO / noqa / type:ignore the sweep flagged, say blocking
+  TODO / noqa / type:ignore / shellcheck disable the sweep flagged, say blocking
   or advisory and why. Skip ones inside test modules unless
   they disable coverage on production code.
 
@@ -386,8 +387,10 @@ not a finding against the branch. One is known and baselined here
 in the runbook, not by a marker at the site: the `python3 -c`
 report parse in `tools/gitleaks-scan.sh`, which interpolates
 `$CONTROL` into a Python string. The reason is deferral, which the
-block does not accept as an exception, so move it to a `jq` filter
-or a file under `tools/` when that script is next edited. Non-trivial
+block does not accept as an exception, so move it to a file under
+`tools/` (or a `jq` filter, only with the same `command -v` guard the
+script applies to gitleaks, since the job does not install jq) when
+that script is next edited. Non-trivial
 workflow shell is expected to live in `tools/` (`AGENTS.md` cites
 `tools/generate-sample-output.sh` as the pattern), though the
 PR-automation workflows still carry longer inline `run:` blocks;
