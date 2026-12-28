@@ -294,8 +294,8 @@ independent of this plan.
 |-------|------|---------|--------|--------|
 | 1. Census write-up & ground-truth fixture | [PLAN-patch-increments-phase-01-census-fixture.md](PLAN-patch-increments-phase-01-census-fixture.md) | 116 single-blob and 38 carrier packages published as lists, not just counts; the anacron carried patch landed as the corpus's first confirmed-malicious fixture, with the zero-flag scanner miss asserted as a known gap. Closed out with one waived done-criterion and four review items carried to Future work. | Complete | 9c8fe7e |
 | 2. Opacity signal | [PLAN-patch-increments-phase-02-opacity.md](PLAN-patch-increments-phase-02-opacity.md) | A four-valued `PatchSeriesShape` over the patch names the source adapter already held, published as an optional bundle key and rendered as *opaque* on the divergence axis, with a truncated series reported as unknown rather than clean. No new fetching and no change to the numeric score. Three review rounds followed; one found that `show` recomputed the shape without the API's count and so could report a short-rendered series as clean. | Complete | 0ac468b |
-| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | A snapshot.debian.org adapter, tree reconstruction through `dpkg-source -x`, and a budgeted resumable crawl, which ran for 11 h 53 m over 153 packages and 4,102 uploads for 2.95 GB. 3,950 pairs measured: 2,366 deltas of which 1,107 are exactly zero, 1,380 moved origs, 203 errors. Two fail-open digest bugs were found by running it and fixed before it landed. The 64 MiB response cap became issue #184. | Complete | f6bb809 |
-| 4. Increment review | [PLAN-patch-increments-phase-04-increment-review.md](PLAN-patch-increments-phase-04-increment-review.md) | | In progress | |
+| 3. Increment reconstruction | [PLAN-patch-increments-phase-03-reconstruction.md](PLAN-patch-increments-phase-03-reconstruction.md) | A snapshot.debian.org adapter, tree reconstruction through `dpkg-source -x`, and a budgeted resumable crawl, which ran for 11 h 53 m over 153 packages and 4,102 uploads for 2.95 GB. 3,950 pairs measured: 2,396 deltas of which 1,124 are exactly zero, 1,380 moved origs, 173 errors — as re-measured after phase 4a's re-crawl, which the original figures of 2,366 / 1,107 / 203 predate. Two fail-open digest bugs were found by running it and fixed before it landed. The 64 MiB response cap became issue #184. | Complete | f6bb809 |
+| 4. Increment review | [PLAN-patch-increments-phase-04-increment-review.md](PLAN-patch-increments-phase-04-increment-review.md) | The increment recorded as a ledger observation on the to-side blob and rendered in both review front-ends, with a page with no increment left byte-identical. 393 observations over 3,950 pairs, 8.3 MiB of evidence. The phase disproved its own decision 2: a revert restores an earlier blob exactly, so a fingerprint is not an identity across a history, and the recorder fails closed on it. Phase 3's `locations[0]` defect was found and fixed, recovering 30 of `ilisp`'s 35 pairs for 0 bytes fetched. | Complete | aa93d70 |
 | 5. Baseline & anomaly observation | | | Not started | |
 | 6. Push audit | - | | Not started | |
 
@@ -468,6 +468,32 @@ independent of this plan.
   signal — Repology calls it `newest` in all 42 repositories, on the day it
   shipped a root backdoor. This is a `docs/` change, not code, and is worth
   making regardless of this plan's fate.
+
+Four items phase 4 decided against and recorded only in its own phase plan,
+moved here so they outlive that file's eventual retirement:
+
+- **A package and version column on `observation`.** It is the proper fix for
+  the revert case phase 4 found — a fingerprint is not an identity across a
+  history, so the recorder has to fail closed and refuse the second increment
+  of a reverted blob. With the upload named on the row there would be nothing
+  to refuse. It is a `LEDGER_SCHEMA_VERSION` change, which is why phase 4 ruled
+  it out and phase 5 did not need it: the package and versions are already in
+  the observation's `detail`, which is enough to read by but not to key on.
+- **Credit for the settled part of a blob.** Phase 4's original premise was
+  that a reviewer who has settled most of a collapsed blob should not re-read
+  it when one hunk changes. The survey found the premise false as stated — the
+  queue and the ledger key on the fingerprint, so an unchanged blob already
+  reuses its verdict permanently — but the case where the blob *does* change
+  remains, and nothing composes a verdict out of the part already judged.
+- **Publishing increments to clients.** Phase 4 decision 11 kept them
+  curation-side, and the bundle exporter's dropping of raw evidence is what
+  enforces it. Whether a client should ever see an increment, or only a count,
+  is unsettled and is a bundle-schema question.
+- **Routing or prioritising by increment.** Phase 4 decision 12 made the
+  reviewer-facing surface reporting rather than routing, and phase 5 declined
+  the detector that would have fed a router. If increments ever drive queue
+  order, that is the decision to revisit, and it needs the reachability
+  problem solved first.
 
 ## Bugs fixed during this work
 
