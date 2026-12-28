@@ -289,6 +289,31 @@ decisions 61,430 heuristic / 28,555 LLM / 424 human; no human decision since
 one version per package across all 18,821, and its `anacron` is 2.3-43
 against the malicious 2.3-46.
 
+**The back brief was answered on 2026-12-29 AEDT, before 5a started.** All
+three answers leave the step plan as written; what they settle is the
+authority to run it.
+
+1. *The live write.* Approved, so decision 5's first condition is discharged
+   and 5d is an ordinary step rather than a gated one. Its second condition
+   stands on its own: the management session still checks for a concurrent
+   writer immediately before the run, and reports `observation`'s row count
+   on both sides of it. The expectation is 803,239 to 803,632. A count that
+   does not move by exactly 393 is a result to report, not to retry.
+2. *Which front-ends.* Both, as 5b planned. The CLI's vertical cost was the
+   argument for the web page alone, and it was not persuasive against the two
+   reviewers disagreeing about what a blob's history looks like.
+3. *The source-size baselines.* Raise them again, which widens issue #188 to
+   both review front-ends for a second time. This is the second deliberate
+   decision to do so rather than an unnoticed drift, and #188 should say so
+   when it is next touched.
+
+The phase cannot demonstrate itself on the plan's own true positive, and that
+is recorded as a limit rather than worked around: anacron 2.3-46 never
+reached trixie, so the corpus will never hold its fingerprint. Adding it to
+the corpus was offered and declined, because the corpus's value is that it is
+an unedited release snapshot. The reachability criteria therefore prove
+themselves against a package the ledger does hold.
+
 ## Back brief
 
 To be answered before 5a starts:
