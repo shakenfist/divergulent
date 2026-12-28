@@ -111,8 +111,9 @@ Start with the mechanical sweep on the diff:
 # TODO / FIXME / HACK / XXX in changed files
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(TODO|FIXME|HACK|XXX)\b'
 
-# New `# noqa`, `# type: ignore`, `pragma: no cover` or `audit-ok:`
-git diff develop...HEAD -- '*.py' | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:)'
+# New `# noqa`, `# type: ignore`, `pragma: no cover`, `# shellcheck disable` or `audit-ok:`
+git diff develop...HEAD -- '*.py' '*.sh' '.github/**' '**/Dockerfile*' '**/Makefile' \
+  | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:|# shellcheck disable)'
 
 # Unsafe parsing of remote data (this tool parses a lot of it)
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
@@ -184,7 +185,7 @@ Add the judgment-level review on the diff
   is a finding. Uncertainty must remain visible in the
   output.
 - **Triage the mechanical findings:** for each
-  TODO / noqa / type:ignore the sweep flagged, say blocking
+  TODO / noqa / type:ignore / shellcheck disable the sweep flagged, say blocking
   or advisory and why. Skip ones inside test modules unless
   they disable coverage on production code.
 
@@ -347,6 +348,56 @@ a package or an origin names which one, and `cli.py` is the
 pattern -- it quotes the path or the package in each of its
 refusals. Should the project ever gain a logger, the rest of
 the block applies as written.
+
+<!-- shared-block: embedded-languages v1 -->
+Embedded languages (shared block; do not edit -- the canonical
+copy lives in shakenfist/development at
+`templates/shared-blocks/embedded-languages.md`):
+
+- A program in one language does not live inside a file of another:
+  no Python in a shell heredoc or a `python3 -c` string, no shell
+  script in a Python string. Linters, type checkers and reviewers
+  read a file as the language its name says, so nothing checks the
+  embedded program, and the container's quoting rules become traps
+  inside it.
+- The fix is to do the job in the container's own language, or to
+  move the program to a file of its own that takes arguments. Length
+  is not a defence: a short program is a short file.
+- These are not findings:
+  - Shell in a workflow `run:` step, a Makefile recipe or a
+    Dockerfile, where the format requires it. More than about five
+    lines is a candidate to move into a script, not a finding that
+    needs a marker.
+  - A short filter in awk, sed or jq, a regular expression or a
+    database query: languages made to be written inside another.
+  - Inline assembly through a language's own facility for it.
+  - Text that is data where it sits: a fixture fed to the tool under
+    test, or a template for a file being generated. A program the
+    container writes out only in order to run it is not data.
+- Anything else needs an exception at the site, in a comment reading
+  `audit-ok: embedded-languages -- <reason>`. The reason says why a
+  separate file cannot work, such as a script that must reach a host
+  as one self-contained file. An embedded program with no marker, or
+  a marker whose reason is only brevity or convenience, is a finding.
+<!-- shared-block-end -->
+
+**In this project:** the block applies to files the diff touches,
+not to the whole tree; an untouched embedded program is backlog,
+not a finding against the branch. One is known and baselined here
+in the runbook, not by a marker at the site: the `python3 -c`
+report parse in `tools/gitleaks-scan.sh`, which interpolates
+`$CONTROL` into a Python string. The reason is deferral, which the
+block does not accept as an exception, so move it to a file under
+`tools/` (or a `jq` filter, only with the same `command -v` guard the
+script applies to gitleaks, since the job does not install jq) when
+that script is next edited. Non-trivial
+workflow shell is expected to live in `tools/` (`AGENTS.md` cites
+`tools/generate-sample-output.sh` as the pattern), though the
+PR-automation workflows still carry longer inline `run:` blocks;
+those are candidates to move, not findings. Reproduction commands
+recorded in `docs/` and `docs/plans/` per the evidence-controls block
+are records of what was run, not programs inside another file, and
+are not in this family.
 
 Report findings as a bullet list. For each finding, state
 the file, line, and whether it's blocking (must fix before
