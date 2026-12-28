@@ -111,8 +111,8 @@ Start with the mechanical sweep on the diff:
 # TODO / FIXME / HACK / XXX in changed files
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(TODO|FIXME|HACK|XXX)\b'
 
-# New `# noqa`, `# type: ignore`, `pragma: no cover` or `audit-ok:`
-git diff develop...HEAD -- '*.py' '*.sh' '.github/workflows/*' 'Dockerfile*' 'Makefile' | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:)'
+# New `# noqa`, `# type: ignore`, `pragma: no cover`, `# shellcheck disable` or `audit-ok:`
+git diff develop...HEAD -- '*.py' '*.sh' '.github/workflows/*' 'Dockerfile*' 'Makefile' | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:|# shellcheck disable)'
 
 # Unsafe parsing of remote data (this tool parses a lot of it)
 git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
@@ -382,15 +382,18 @@ copy lives in shakenfist/development at
 
 **In this project:** the block applies to files the diff touches,
 not to the whole tree; an untouched embedded program is backlog,
-not a finding against the branch. One is known and baselined:
-the `python3 -c` report parse in `tools/gitleaks-scan.sh`, which
-interpolates `$CONTROL` into a Python string. Move it to a `jq`
-filter or a file under `tools/` when that script is next edited.
-The scripts-in-tools rule in `AGENTS.md` already moves non-trivial
-workflow shell into `tools/`, so the block's five-line allowance
-is a ceiling here, not a target. Reproduction commands recorded
-in `docs/` and `docs/plans/` per the evidence-controls block are
-records of what was run, not programs inside another file, and
+not a finding against the branch. One is known and baselined here
+in the runbook, not by a marker at the site: the `python3 -c`
+report parse in `tools/gitleaks-scan.sh`, which interpolates
+`$CONTROL` into a Python string. The reason is deferral, which the
+block does not accept as an exception, so move it to a `jq` filter
+or a file under `tools/` when that script is next edited. Non-trivial
+workflow shell is expected to live in `tools/` (`AGENTS.md` cites
+`tools/generate-sample-output.sh` as the pattern), though the
+PR-automation workflows still carry longer inline `run:` blocks;
+those are candidates to move, not findings. Reproduction commands
+recorded in `docs/` and `docs/plans/` per the evidence-controls block
+are records of what was run, not programs inside another file, and
 are not in this family.
 
 Report findings as a bullet list. For each finding, state
