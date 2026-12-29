@@ -20,11 +20,59 @@ can be spawned in parallel.
 The management session reviews all findings, fixes any
 issues, and confirms the push.
 
-These checks assume the default branch is `develop`; adjust the
-diff base below if the repository uses something else. Run
-`git fetch` first, or read every `develop...HEAD` below as
-`origin/develop...HEAD` — a stale local `develop` silently
-widens the diff to unrelated history.
+<!-- shared-block: audit-range-rule v1 -->
+Audit range (shared block; do not edit -- the canonical copy lives
+in shakenfist/development at
+`templates/shared-blocks/audit-range-rule.md`):
+
+- Fetch first. The default range runs from the remote-tracking
+  default branch to `HEAD`, with three dots. Never diff against a
+  local branch: a stale one silently adds other people's work to the
+  audit.
+- Write each command's range as
+  `"${AUDIT_RANGE:-origin/<default-branch>...HEAD}"`, with this
+  repository's default branch spelled out. A bare `$AUDIT_RANGE`
+  that is unset leaves `git diff` comparing the working tree with
+  the index, which is empty on a clean checkout, so every check
+  passes over nothing.
+- Work that has already landed is outside the default range. Audit
+  it from its recorded landings: `<sha>^1..<sha>` for a merge
+  commit, `<first>^..<last>` for commits that landed directly. Read
+  several landings one at a time and pool the findings, or read the
+  union of their diffs. Never use one span from the first landing to
+  the last: it also holds unrelated work.
+- A sub-agent's shell inherits nothing. Give every reviewer the
+  resolved range, or a patch file made from it, including when
+  another document sends a reviewer to a brief in this file.
+- Every review reports the insertions and deletions it read. An
+  empty diff, or totals that do not match the range, means the work
+  was not audited, not that it passed.
+<!-- shared-block-end -->
+
+**In this project:** `AUDIT_RANGE` holds one range. For a pull
+request that has landed, `export
+AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. Confirm the sha is a
+merge commit first (`git rev-list --no-walk --parents <sha>` shows
+two parents); on a non-merge commit `^1` resolves anyway and audits
+a single commit. For several landings (a
+multi-phase plan), run the range-dependent checks in waves 1 and 2
+(the greps and the `--stat` line) once per landing and pool the
+findings; `pre-commit` and the test suite run once, against the
+tree being pushed. Alternatively build one patch for the judgment
+reviewers, truncating it first so an earlier audit's diff cannot
+leak in:
+
+```
+: > /tmp/audit.patch
+git diff <sha>^1..<sha> >> /tmp/audit.patch   # once per landing
+```
+
+The patch file is for the judgment reviewers only; the wave 1 and
+wave 2 greps need a range and are not run over it.
+`docs/plans/PLAN-release-1.0.md` (workstream 9) is the worked example
+of a union of merge diffs. The `--shortstat` total is the
+management session's figure for checking each reviewer's reported
+insertions and deletions.
 
 ## Wave 1: Mechanical checks
 
@@ -49,19 +97,28 @@ recorded fixtures):
 tox          # or pytest, run in an environment with no network
 ```
 
-Then a few grep-level style and hygiene checks on the diff
-against `develop`:
+Prove the range resolves before reading any grep below as clean:
 
 ```
-git diff develop...HEAD -- '*.py' | grep -nE '^\+[^+].{120,}'  # lines > 120 chars
-git diff develop...HEAD -- '*.py' | grep -nE '^\+[^+].*\bprint\('  # stray print() in new code
-git diff develop...HEAD -- '*.py' | grep -nE '^\+[^+].*requests\.(get|post)\(' | grep -v 'timeout'  # network calls missing a timeout
-git diff develop...HEAD -- '*.py' | grep -nE '^\+[^+].*(subprocess\.|os\.system|shell=True)\b'  # shell-out review
+git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}" | grep . || echo 'EMPTY OR UNRESOLVED RANGE -- fetch, or set AUDIT_RANGE; do not read the greps below as clean'
 ```
 
-Exit condition: wave 1 passes when pre-commit, the test
-suite (including offline), and the style/hygiene greps all
-come back clean. If anything fails, fix the cause and re-run
+Empty output is an empty diff, which means the work was not
+audited: stop here rather than reading the greps below as clean.
+
+Then a few grep-level style and hygiene checks on the audited
+diff:
+
+```
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].{120,}'  # lines > 120 chars
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].*\bprint\('  # stray print() in new code
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].*requests\.(get|post)\(' | grep -v 'timeout'  # network calls missing a timeout
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].*(subprocess\.|os\.system|shell=True)\b'  # shell-out review
+```
+
+Exit condition: wave 1 passes when the audit range resolves to a
+non-empty diff, pre-commit, the test suite (including offline),
+and the style/hygiene greps all come back clean. If anything fails, fix the cause and re-run
 before spending on wave 2.
 
 ### Style conformance — judgment portion
@@ -76,8 +133,9 @@ style questions need a sub-agent to read code:
 
 **Brief for sub-agent (only if wave 1 passes):**
 
-Check `git diff develop...HEAD` for adherence to project
-conventions in `CLAUDE.md` and `AGENTS.md`:
+Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"` (the management
+session replaces this with the resolved range) for adherence to
+project conventions in `CLAUDE.md` and `AGENTS.md`:
 
 - Python conventions: import ordering, single quotes for
   strings and double quotes for docstrings, 120-char lines,
@@ -98,6 +156,10 @@ conventions in `CLAUDE.md` and `AGENTS.md`:
   or `sorted()` on raw version strings. Epochs and Debian
   revisions must be handled correctly.
 
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
+
 Report a short list of any violations found. If none, say
 "Style checks passed."
 
@@ -109,30 +171,30 @@ Start with the mechanical sweep on the diff:
 
 ```
 # TODO / FIXME / HACK / XXX in changed files
-git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(TODO|FIXME|HACK|XXX)\b'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+.*\b(TODO|FIXME|HACK|XXX)\b'
 
 # New `# noqa`, `# type: ignore`, `pragma: no cover`, `# shellcheck disable` or `audit-ok:`
-git diff develop...HEAD -- '*.py' '*.sh' '.github/**' '**/Dockerfile*' '**/Makefile' \
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' '*.sh' '.github/**' '**/Dockerfile*' '**/Makefile' \
   | grep -nE '^\+.*(# noqa|# type: ignore|pragma: no cover|# audit-ok:|# shellcheck disable)'
 
 # Unsafe parsing of remote data (this tool parses a lot of it)
-git diff develop...HEAD -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
 
-# New test functions vs files changed (sanity ratio)
-git diff develop...HEAD --stat | tail -1
-git diff develop...HEAD -- '*.py' | grep -cE '^\+\s*def test_'
+# New test functions vs files changed (sanity ratio); this --stat line blocks only via the wave 1 range check
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --stat | tail -1
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -cE '^\+\s*def test_'
 
 # Documentation files touched (warns if none — the diff may have merited doc updates)
-git diff develop...HEAD --name-only -- 'docs/*' '*.md'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --name-only -- 'docs/*' '*.md'
 
 # Classifier changed without the classifier docs being touched — if the
 # first grep matches and the second is empty, the reader docs probably
 # need an update (see 2c below)
-git diff develop...HEAD --name-only -- 'divergulent/classify/*' 'divergulent/dep3.py'
-git diff develop...HEAD --name-only -- 'docs/deterministic-rules.md' 'docs/workflow.md'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --name-only -- 'divergulent/classify/*' 'divergulent/dep3.py'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --name-only -- 'docs/deterministic-rules.md' 'docs/workflow.md'
 
 # New dependencies (supply-chain surface of the tool itself)
-git diff develop...HEAD --name-only | grep -E 'requirements.*\.txt|pyproject\.toml|setup\.(py|cfg)'
+git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --name-only | grep -E 'requirements.*\.txt|pyproject\.toml|setup\.(py|cfg)'
 ```
 
 These report only — they do not block. Treat the output as
@@ -157,7 +219,8 @@ comments, new `# noqa` / `# type: ignore`, and unsafe-parse
 patterns. Take that report as input.
 
 Add the judgment-level review on the diff
-(`git diff develop...HEAD`):
+(`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`; the management session
+replaces this with the resolved range):
 
 - **Duplicated code:** Are there significant blocks of
   duplicated logic the mechanical scan can't see? Look
@@ -399,6 +462,10 @@ recorded in `docs/` and `docs/plans/` per the evidence-controls block
 are records of what was run, not programs inside another file, and
 are not in this family.
 
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
+
 Report findings as a bullet list. For each finding, state
 the file, line, and whether it's blocking (must fix before
 push) or advisory (can address later).
@@ -412,7 +479,9 @@ push) or advisory (can address later).
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff develop...HEAD`) for test coverage:
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`; the
+management session replaces this with the resolved range) for test
+coverage:
 
 - Does every new public function or significant code path
   have unit test coverage?
@@ -533,6 +602,10 @@ example `docs/status.md` and `docs/deterministic-rules.md`) are the
 count-reconciliation case: record the command that reproduces each
 figure from committed evidence.
 
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
+
 Report findings as a bullet list grouped by file.
 
 ### 2c. Documentation review
@@ -545,7 +618,8 @@ Report findings as a bullet list grouped by file.
 **Brief for sub-agent:**
 
 Check that documentation matches the current code state.
-Read the diff (`git diff develop...HEAD`) and verify:
+Read the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`; the
+management session replaces this with the resolved range) and verify:
 
 <!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
@@ -781,6 +855,10 @@ canonical copy lives in shakenfist/development at
   trust level (authoritative vs heuristic vs editable) and
   any rate-limit / terms-of-use obligations.
 
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
+
 Report findings as a bullet list. "No documentation gaps
 found" is a valid answer.
 
@@ -793,9 +871,11 @@ found" is a valid answer.
 
 **Brief for sub-agent:**
 
-Security review of the diff (`git diff develop...HEAD`). This
-requires careful judgment — read the actual code, not just
-the diff summary. Divergulent is a supply-chain *visibility*
+Security review of the diff
+(`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`; the management session
+replaces this with the resolved range). This requires careful
+judgment — read the actual code, not just the diff summary.
+Divergulent is a supply-chain *visibility*
 tool, so both classic vulnerabilities and trust/integrity
 failures matter.
 
@@ -918,6 +998,10 @@ suppression — a real `http.server` here would want the mixin,
 and therefore the occystrap dependency this project has so far
 had no reason to take.
 
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
+
 Report findings with severity (critical / high / medium /
 low / informational). For each finding, state the file,
 line, the vulnerability or trust-failure class, and a
@@ -927,8 +1011,12 @@ recommended fix.
 
 After all agents complete, the management session should:
 
-- [ ] Wave 1 passed (pre-commit, tests incl. offline, style
-      and hygiene greps clean).
+- [ ] Wave 1 passed (range resolves to a non-empty diff,
+      pre-commit, tests incl. offline, style and hygiene greps
+      clean).
+- [ ] Every spawned reviewer was given a concrete range (or patch file)
+      rather than the literal `${AUDIT_RANGE:-...}` text, and its reported insertions and deletions
+      match `git diff --shortstat` over that range.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed
       and re-verified.
