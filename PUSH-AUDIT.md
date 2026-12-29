@@ -49,6 +49,18 @@ in shakenfist/development at
   was not audited, not that it passed.
 <!-- shared-block-end -->
 
+!!! note "In this project"
+
+    `AUDIT_RANGE` holds one range. For a pull request that has
+    landed, `export AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. For
+    several landings (a multi-phase plan), run waves 1 and 2 once
+    per landing and pool the findings, or build one patch with
+    `git diff <sha>^1..<sha> >> /tmp/audit.patch` per landing and
+    review that. `docs/plans/PLAN-release-1.0.md` (phase 9) is the
+    worked example of a union of merge diffs. The wave 2 `--stat`
+    total is the management session's figure for checking each
+    reviewer's reported insertions and deletions.
+
 ## Wave 1: Mechanical checks
 
 Run the following, stopping on the first failure:
@@ -70,6 +82,12 @@ recorded fixtures):
 ```
 # Should still pass — no Repology / UDD / sources.debian.org calls
 tox          # or pytest, run in an environment with no network
+```
+
+Prove the range resolves before reading any grep below as clean:
+
+```
+git rev-parse --verify "${AUDIT_RANGE:-origin/develop}" >/dev/null || echo 'range does not resolve -- fetch, or set AUDIT_RANGE'
 ```
 
 Then a few grep-level style and hygiene checks on the audited
@@ -121,6 +139,9 @@ project conventions in `CLAUDE.md` and `AGENTS.md`:
   `dpkg --compare-versions`), never naive string comparison
   or `sorted()` on raw version strings. Epochs and Debian
   revisions must be handled correctly.
+
+State the insertions and deletions you read (`git diff --shortstat`
+over the range you were given) before your findings.
 
 Report a short list of any violations found. If none, say
 "Style checks passed."
@@ -424,6 +445,9 @@ recorded in `docs/` and `docs/plans/` per the evidence-controls block
 are records of what was run, not programs inside another file, and
 are not in this family.
 
+State the insertions and deletions you read (`git diff --shortstat`
+over the range you were given) before your findings.
+
 Report findings as a bullet list. For each finding, state
 the file, line, and whether it's blocking (must fix before
 push) or advisory (can address later).
@@ -559,6 +583,9 @@ reporting the sweep clean. Corpus figures asserted in `docs/` (for
 example `docs/status.md` and `docs/deterministic-rules.md`) are the
 count-reconciliation case: record the command that reproduces each
 figure from committed evidence.
+
+State the insertions and deletions you read (`git diff --shortstat`
+over the range you were given) before your findings.
 
 Report findings as a bullet list grouped by file.
 
@@ -809,6 +836,9 @@ canonical copy lives in shakenfist/development at
   trust level (authoritative vs heuristic vs editable) and
   any rate-limit / terms-of-use obligations.
 
+State the insertions and deletions you read (`git diff --shortstat`
+over the range you were given) before your findings.
+
 Report findings as a bullet list. "No documentation gaps
 found" is a valid answer.
 
@@ -948,6 +978,9 @@ suppression — a real `http.server` here would want the mixin,
 and therefore the occystrap dependency this project has so far
 had no reason to take.
 
+State the insertions and deletions you read (`git diff --shortstat`
+over the range you were given) before your findings.
+
 Report findings with severity (critical / high / medium /
 low / informational). For each finding, state the file,
 line, the vulnerability or trust-failure class, and a
@@ -959,6 +992,9 @@ After all agents complete, the management session should:
 
 - [ ] Wave 1 passed (pre-commit, tests incl. offline, style
       and hygiene greps clean).
+- [ ] Every spawned reviewer was given the resolved range, not the
+      literal default, and its reported insertions and deletions
+      match `git diff --shortstat` over that range.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed
       and re-verified.

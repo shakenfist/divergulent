@@ -233,7 +233,8 @@ This phase rewrites verdicts, so it stops at the measurement gate.
 
 ### Phase 4 -- push audit
 
-16. Run `PUSH-AUDIT.md` over the accumulated diff of every phase.
+16. Run `PUSH-AUDIT.md` over the landings recorded in the `Merged` column,
+    read as `<sha>^1..<sha>` each and pooled -- not as one span.
 
 <!-- shared-block: plan-push-audit-phase v6 -->
 Push audit phase (shared block; do not edit -- the canonical
