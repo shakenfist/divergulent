@@ -51,7 +51,10 @@ in shakenfist/development at
 
 **In this project:** `AUDIT_RANGE` holds one range. For a pull
 request that has landed, `export
-AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. For several landings (a
+AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. Confirm the sha is a
+merge commit first (`git rev-list --no-walk --parents <sha>` shows
+two parents); on a non-merge commit `^1` resolves anyway and audits
+a single commit. For several landings (a
 multi-phase plan), run the range-dependent checks in waves 1 and 2
 (the greps and the `--stat` line) once per landing and pool the
 findings; `pre-commit` and the test suite run once, against the
@@ -66,7 +69,7 @@ git diff <sha>^1..<sha> >> /tmp/audit.patch   # once per landing
 
 The patch file is for the judgment reviewers only; the wave 1 and
 wave 2 greps need a range and are not run over it.
-`docs/plans/PLAN-release-1.0.md` (phase 9) is the worked example
+`docs/plans/PLAN-release-1.0.md` (workstream 9) is the worked example
 of a union of merge diffs. The `--shortstat` total is the
 management session's figure for checking each reviewer's reported
 insertions and deletions.
@@ -97,7 +100,7 @@ tox          # or pytest, run in an environment with no network
 Prove the range resolves before reading any grep below as clean:
 
 ```
-git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}" || echo 'range does not resolve -- fetch, or set AUDIT_RANGE'
+git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}" | grep . || echo 'EMPTY OR UNRESOLVED RANGE -- fetch, or set AUDIT_RANGE; do not read the greps below as clean'
 ```
 
 Empty output is an empty diff, which means the work was not
@@ -113,9 +116,9 @@ git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].*
 git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+[^+].*(subprocess\.|os\.system|shell=True)\b'  # shell-out review
 ```
 
-Exit condition: wave 1 passes when pre-commit, the test
-suite (including offline), and the style/hygiene greps all
-come back clean. If anything fails, fix the cause and re-run
+Exit condition: wave 1 passes when the audit range resolves to a
+non-empty diff, pre-commit, the test suite (including offline),
+and the style/hygiene greps all come back clean. If anything fails, fix the cause and re-run
 before spending on wave 2.
 
 ### Style conformance — judgment portion
@@ -1008,10 +1011,11 @@ recommended fix.
 
 After all agents complete, the management session should:
 
-- [ ] Wave 1 passed (pre-commit, tests incl. offline, style
-      and hygiene greps clean).
-- [ ] Every spawned reviewer was given the resolved range, not the
-      literal default, and its reported insertions and deletions
+- [ ] Wave 1 passed (range resolves to a non-empty diff,
+      pre-commit, tests incl. offline, style and hygiene greps
+      clean).
+- [ ] Every spawned reviewer was given a concrete range (or patch file)
+      rather than the literal `${AUDIT_RANGE:-...}` text, and its reported insertions and deletions
       match `git diff --shortstat` over that range.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed

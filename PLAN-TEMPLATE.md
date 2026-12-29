@@ -267,8 +267,9 @@ copy lives in shakenfist/development at
 
     `PUSH-AUDIT.md` exists at the repository root and is
     referenced from `AGENTS.md`, so the final phase runs it
-    rather than explaining its absence. Every diff command in
-    it reads `"${AUDIT_RANGE:-origin/develop...HEAD}"`: fetch
+    rather than explaining its absence. Every check in
+    it reads `"${AUDIT_RANGE:-origin/develop...HEAD}"` (patch
+    building takes an explicit landing instead): fetch
     before starting, and set `AUDIT_RANGE` from a recorded
     landing to audit work that has already merged.
 

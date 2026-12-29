@@ -85,7 +85,7 @@ and is the subject of its own plan.
 
 | Phase | Status | Merged |
 |-------|--------|--------|
-| 1. Filter repair, blind review, intake visibility | Complete | |
+| 1. Filter repair, blind review, intake visibility | Complete | 771a88f (reconstructed: PR #186) |
 | 2. Verifier calibration | Not started | |
 | 3. Restart ingestion | Not started | |
 | 4. Push audit | Not started | |
