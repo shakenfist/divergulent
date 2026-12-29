@@ -49,17 +49,27 @@ in shakenfist/development at
   was not audited, not that it passed.
 <!-- shared-block-end -->
 
-!!! note "In this project"
+**In this project:** `AUDIT_RANGE` holds one range. For a pull
+request that has landed, `export
+AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. For several landings (a
+multi-phase plan), run the range-dependent checks in waves 1 and 2
+(the greps and the `--stat` line) once per landing and pool the
+findings; `pre-commit` and the test suite run once, against the
+tree being pushed. Alternatively build one patch for the judgment
+reviewers, truncating it first so an earlier audit's diff cannot
+leak in:
 
-    `AUDIT_RANGE` holds one range. For a pull request that has
-    landed, `export AUDIT_RANGE='<merge-sha>^1..<merge-sha>'`. For
-    several landings (a multi-phase plan), run waves 1 and 2 once
-    per landing and pool the findings, or build one patch with
-    `git diff <sha>^1..<sha> >> /tmp/audit.patch` per landing and
-    review that. `docs/plans/PLAN-release-1.0.md` (phase 9) is the
-    worked example of a union of merge diffs. The wave 2 `--stat`
-    total is the management session's figure for checking each
-    reviewer's reported insertions and deletions.
+```
+: > /tmp/audit.patch
+git diff <sha>^1..<sha> >> /tmp/audit.patch   # once per landing
+```
+
+The patch file is for the judgment reviewers only; the wave 1 and
+wave 2 greps need a range and are not run over it.
+`docs/plans/PLAN-release-1.0.md` (phase 9) is the worked example
+of a union of merge diffs. The `--shortstat` total is the
+management session's figure for checking each reviewer's reported
+insertions and deletions.
 
 ## Wave 1: Mechanical checks
 
@@ -87,8 +97,11 @@ tox          # or pytest, run in an environment with no network
 Prove the range resolves before reading any grep below as clean:
 
 ```
-git rev-parse --verify "${AUDIT_RANGE:-origin/develop}" >/dev/null || echo 'range does not resolve -- fetch, or set AUDIT_RANGE'
+git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}" || echo 'range does not resolve -- fetch, or set AUDIT_RANGE'
 ```
+
+Empty output is an empty diff, which means the work was not
+audited: stop here rather than reading the greps below as clean.
 
 Then a few grep-level style and hygiene checks on the audited
 diff:
@@ -140,8 +153,9 @@ project conventions in `CLAUDE.md` and `AGENTS.md`:
   or `sorted()` on raw version strings. Epochs and Debian
   revisions must be handled correctly.
 
-State the insertions and deletions you read (`git diff --shortstat`
-over the range you were given) before your findings.
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
 
 Report a short list of any violations found. If none, say
 "Style checks passed."
@@ -163,7 +177,7 @@ git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' '*.sh' '.github/**' '
 # Unsafe parsing of remote data (this tool parses a lot of it)
 git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -nE '^\+.*\b(yaml\.load\b|pickle\.load|eval\(|exec\()'
 
-# New test functions vs files changed (sanity ratio)
+# New test functions vs files changed (sanity ratio); this --stat line blocks only via the wave 1 range check
 git diff "${AUDIT_RANGE:-origin/develop...HEAD}" --stat | tail -1
 git diff "${AUDIT_RANGE:-origin/develop...HEAD}" -- '*.py' | grep -cE '^\+\s*def test_'
 
@@ -445,8 +459,9 @@ recorded in `docs/` and `docs/plans/` per the evidence-controls block
 are records of what was run, not programs inside another file, and
 are not in this family.
 
-State the insertions and deletions you read (`git diff --shortstat`
-over the range you were given) before your findings.
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
 
 Report findings as a bullet list. For each finding, state
 the file, line, and whether it's blocking (must fix before
@@ -584,8 +599,9 @@ example `docs/status.md` and `docs/deterministic-rules.md`) are the
 count-reconciliation case: record the command that reproduces each
 figure from committed evidence.
 
-State the insertions and deletions you read (`git diff --shortstat`
-over the range you were given) before your findings.
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
 
 Report findings as a bullet list grouped by file.
 
@@ -836,8 +852,9 @@ canonical copy lives in shakenfist/development at
   trust level (authoritative vs heuristic vs editable) and
   any rate-limit / terms-of-use obligations.
 
-State the insertions and deletions you read (`git diff --shortstat`
-over the range you were given) before your findings.
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
 
 Report findings as a bullet list. "No documentation gaps
 found" is a valid answer.
@@ -978,8 +995,9 @@ suppression — a real `http.server` here would want the mixin,
 and therefore the occystrap dependency this project has so far
 had no reason to take.
 
-State the insertions and deletions you read (`git diff --shortstat`
-over the range you were given) before your findings.
+State the insertions and deletions you read (`git diff --shortstat <range>`
+or `git apply --stat <patch>`, over the range or patch you were
+given) before your findings.
 
 Report findings with severity (critical / high / medium /
 low / informational). For each finding, state the file,
