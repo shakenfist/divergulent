@@ -157,10 +157,14 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           REVIEW_ONLY: ${{ needs.check_paths.outputs.non_review_changed == 'false' }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
         run: |
           # checks may be skipped only when the path filter said this is a
-          # review-only change; a cancelled run also skips it.
-          echo "ALL_SUCCESS=$(echo "${NEEDS_JSON}" | jq --arg review_only "${REVIEW_ONLY}" '. | to_entries | map(.value.result == "success" or (.key == "checks" and .value.result == "skipped" and $review_only == "true")) | all')" >> "${GITHUB_ENV}"
+          # review-only change; a cancelled run also skips it. A failed
+          # check_paths is tolerated when checks passed: the filter fails
+          # open, so its failure cannot hide a skip, and a paths-filter API
+          # hiccup must not block a merge.
+          echo "ALL_SUCCESS=$(echo "${NEEDS_JSON}" | jq --arg review_only "${REVIEW_ONLY}" --arg checks "${CHECKS_RESULT}" '. | to_entries | map(.value.result == "success" or (.key == "checks" and .value.result == "skipped" and $review_only == "true") or (.key == "check_paths" and .value.result == "failure" and $checks == "success")) | all')" >> "${GITHUB_ENV}"
       - name: Check outcomes
         run: |
           [ "${ALL_SUCCESS}" == true ]
