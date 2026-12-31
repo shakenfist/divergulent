@@ -35,6 +35,8 @@ exclude = [
     # responses, with their provenance. The READMEs are ours.
     'divergulent/tests/fixtures/*',
     '!divergulent/tests/fixtures/*README.md',
+    # Hand-written expected outcomes the suite asserts against.
+    '!divergulent/tests/fixtures/*.provenance.json',
     # Output of the measurement scripts beside them, which are in scope.
     'tools/*/results-*.json',
     # Rewritten whole by tools/source-size-ratchet.py --update, so no
