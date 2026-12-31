@@ -58,8 +58,9 @@ stub() {
 calls() { wc -l < "${STUB_WORK}/$1.calls" 2>/dev/null | tr -d ' ' || echo 0; }
 
 # Backoff is stubbed away so the suite stays fast.
+# The requested delays are recorded so a test can assert on the time budget.
 stub sleep <<'STUB'
-exit 0
+echo "$1" >> "${STUB_WORK}/sleep.secs"
 STUB
 
 echo "== retry =="
@@ -139,11 +140,10 @@ check "$?" 1 "a persistent mismatch still fails"
 contains "${out}" "never settled" "reports that the asset never settled"
 
 echo "== verify_published: the propagation budget =="
-# Pins the width of the budget, which is the whole content of the 2026-12-30
-# fix: the cache build went red with the asset still 404 six seconds after a
-# successful upload, inside the 35s that four attempts spent. Five 404s then a
-# good answer needs six attempts, so this fails if anyone narrows it back.
-rm -f "${STUB_WORK}/curl.n"
+# Pins the width of the budget: five 404s then a good answer needs six
+# attempts, and the backoff before the sixth must total at least 155s, so this
+# fails if either the attempt count or the delay is narrowed.
+rm -f "${STUB_WORK}/sleep.secs"
 stub curl <<'STUB'
 n=$(cat "${STUB_WORK}/curl.n" 2>/dev/null || echo 0)
 n=$((n + 1))
@@ -155,6 +155,13 @@ printf 'HTTP/2 200 \r\nContent-Length: 5\r\n'
 STUB
 verify_published tag "${STUB_WORK}/asset" >/dev/null 2>&1
 check "$?" 0 "a slow-to-propagate asset is waited out, not failed"
+check "$(calls curl)" 6 "the asset is probed until it settles"
+slept="$(awk '{ s += $1 } END { print s + 0 }' "${STUB_WORK}/sleep.secs")"
+if [ "${slept}" -ge 155 ]; then
+    check ok ok "the backoff spent before the sixth attempt is wide enough (${slept}s)"
+else
+    check "${slept}" ">=155" "the backoff spent before the sixth attempt is wide enough"
+fi
 
 echo "== ensure_rolling_release: a 404 versus a blip =="
 stub gh <<'STUB'

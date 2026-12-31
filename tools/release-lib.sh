@@ -198,12 +198,10 @@ verify_published() {
         # false reds on the one trustworthy signal spend it fast.
         #
         # The budget has to exceed how long github.com takes to serve a freshly
-        # clobbered asset, which is not documented and is longer than it looks:
-        # `retry 4 5` spends 35s over four attempts, and on 2026-12-30 the cache
-        # build went red with cache-trixie.json.gz still 404 at 36s, six seconds
-        # after the upload. The asset was intact and served 200 shortly after.
-        # Seven attempts spend 315s, and cost nothing on a publish that is
-        # already settled because the first success returns.
+        # clobbered asset. That is undocumented and has been seen to exceed
+        # 35s, so seven attempts are made: 315s of backoff, on top of up to
+        # 60s of curl per attempt. It costs nothing on a publish that has
+        # already settled, because the first success returns.
         if ! retry 7 5 _verify_one_asset "$url" "$path"; then
             echo "ERROR: ${url} never settled: not downloadable, or never the size of ${path}." >&2
             return 1
