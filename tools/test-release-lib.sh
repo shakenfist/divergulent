@@ -31,6 +31,14 @@ check() {
     fi
 }
 
+at_least() {
+    if [ "${1:-0}" -ge "$2" ] 2>/dev/null; then
+        echo "  PASS: $3 ($1)"
+    else
+        echo "  FAIL: $3 (got '${1:-}', want >= $2)"; failures=$((failures + 1))
+    fi
+}
+
 contains() {
     case "$1" in
         *"$2"*) echo "  PASS: $3" ;;
@@ -58,8 +66,9 @@ stub() {
 calls() { wc -l < "${STUB_WORK}/$1.calls" 2>/dev/null | tr -d ' ' || echo 0; }
 
 # Backoff is stubbed away so the suite stays fast.
+# The requested delays are recorded so a test can assert on the time budget.
 stub sleep <<'STUB'
-exit 0
+echo "$1" >> "${STUB_WORK}/sleep.secs"
 STUB
 
 echo "== retry =="
@@ -137,6 +146,37 @@ STUB
 out=$(verify_published tag "${STUB_WORK}/asset" 2>&1)
 check "$?" 1 "a persistent mismatch still fails"
 contains "${out}" "never settled" "reports that the asset never settled"
+
+echo "== verify_published: the propagation budget =="
+# Pins both ends of the budget. Five 404s then a good answer needs six attempts
+# and at least 155s of backoff; six 404s then a good answer needs all seven and
+# the full 315s, so narrowing either the attempt count or the delay fails.
+stub_curl_404_then_ok() {
+    stub curl <<STUB
+n=\$(cat "\${STUB_WORK}/curl.n" 2>/dev/null || echo 0)
+n=\$((n + 1))
+echo "\$n" > "\${STUB_WORK}/curl.n"
+if [ "\$n" -le $1 ]; then
+    exit 22
+fi
+printf 'HTTP/2 200 \\r\\nContent-Length: 5\\r\\n'
+STUB
+    rm -f "${STUB_WORK}/sleep.secs"
+}
+
+sleep_total() { awk '{ s += $1 } END { print s + 0 }' "${STUB_WORK}/sleep.secs" 2>/dev/null; }
+
+stub_curl_404_then_ok 5
+verify_published tag "${STUB_WORK}/asset" >/dev/null 2>&1
+check "$?" 0 "a slow-to-propagate asset is waited out, not failed"
+check "$(calls curl)" 6 "the asset is probed until it settles"
+at_least "$(sleep_total)" 155 "the backoff before the sixth attempt is wide enough"
+
+stub_curl_404_then_ok 6
+verify_published tag "${STUB_WORK}/asset" >/dev/null 2>&1
+check "$?" 0 "an asset settling on the seventh attempt is still accepted"
+check "$(calls curl)" 7 "the seventh attempt is made"
+at_least "$(sleep_total)" 315 "the backoff before the seventh attempt is wide enough"
 
 echo "== ensure_rolling_release: a 404 versus a blip =="
 stub gh <<'STUB'
