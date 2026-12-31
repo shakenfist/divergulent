@@ -15,7 +15,7 @@ mkdir -p "$(dirname "$output")"
 # an apt format placeholder, not a shell expansion.
 # shellcheck disable=SC2016
 sources_available() {
-    apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null | grep -qx Sources
+    grep -qx Sources < <(apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null)
 }
 
 # Print every apt source file, for diagnostics when enabling deb-src fails.

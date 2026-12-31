@@ -31,7 +31,7 @@ header() {
 # --classify downloads source packages, so it is bounded with --limit here.
 # $(CREATED_BY) is an apt-get format placeholder, not a shell expansion.
 # shellcheck disable=SC2016
-if apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null | grep -qx 'Sources'; then
+if grep -qx 'Sources' < <(apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null); then
     { header 'divergulent score --classify --all --limit 25 (sample)'; \
         "$div" score --classify --all --limit 25; } \
         >"$outdir/score-classified.txt" 2>"$outdir/score-classified-summary.txt" || true
