@@ -1,7 +1,9 @@
 # Which files are subject to whole-file review (see
 # shakenfist/development docs/code-review-tracking.md). Patterns are
 # fnmatch-style against repo-relative paths; '*' matches across
-# directory separators.
+# directory separators. In exclude, a leading '!' re-admits a path a
+# broader entry took away; order does not matter. REVIEWS.md and
+# .vscode/* are always out of scope and need no entry.
 #
 # The Python and its tests, the shell that builds, signs and publishes
 # the release bundles, the workflows and configuration that decide what
