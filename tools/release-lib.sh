@@ -193,15 +193,11 @@ verify_published() {
 
         # Retry the presence check and the size check together. A just-clobbered
         # asset can briefly serve a 404 *or* the previous asset's length, and
-        # giving only the first of those any tolerance would turn ordinary
-        # eventual consistency into a red build over a publish that worked --
-        # false reds on the one trustworthy signal spend it fast.
-        #
-        # The budget has to exceed how long github.com takes to serve a freshly
-        # clobbered asset. That is undocumented and has been seen to exceed
-        # 35s, so seven attempts are made: 315s of backoff, on top of up to
-        # 60s of curl per attempt. It costs nothing on a publish that has
-        # already settled, because the first success returns.
+        # github.com documents no bound on that propagation; cache-trixie.json.gz
+        # was still a 404 at 36s on 2026-12-30. A false red here spends the one
+        # trustworthy signal, so the budget is seven attempts: 315s of backoff
+        # plus up to 60s of curl each. A settled publish pays none of it, because
+        # the first success returns.
         if ! retry 7 5 _verify_one_asset "$url" "$path"; then
             echo "ERROR: ${url} never settled: not downloadable, or never the size of ${path}." >&2
             return 1
