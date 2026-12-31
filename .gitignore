@@ -32,6 +32,10 @@ sample-output/
 .DS_Store
 *.swp
 
+# weAudit's log of which files each session opened. The review marks
+# beside it are committed.
+.vscode/.weauditdaylog
+
 # Local Claude Code settings
 .claude/
 

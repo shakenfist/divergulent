@@ -72,6 +72,27 @@ baseline and surfaces only if someone lengthens the block. For the same
 reason docstrings, `/* */` blocks and doc comments are not measured at
 all: the rule still applies to them, by review rather than by the hook.
 
+### Human review tracking
+
+Whole-file human review is tracked with weAudit marks in `.vscode/`,
+summarised in the generated `REVIEWS.md`. `.vscode/review-scope.toml`
+decides which files are in scope; every tracked file must be either
+included or excluded by name, which
+`tools/review-tracking.sh scope-orphans` checks. Typical use is
+`tools/review-tracking.sh next` to pick a file and `stamp` before
+committing the marks (signed). It needs a clone of
+[shakenfist/development](https://github.com/shakenfist/development)
+beside this one; the workflow is described in that repository's
+[code review tracking](https://github.com/shakenfist/development/blob/main/docs/code-review-tracking.md).
+
+`.github/workflows/prune-reviews.yml` discards marks on files that have
+changed, and imports reviews of byte-identical files from
+shakenfist/development. It, `tools/ci-prune-reviews.sh` and
+`tools/review-tracking.sh` are byte-identical copies of
+`templates/review-tracking/` there: change the template, not the copy.
+A pull request that touches only review state skips the checks job,
+CodeQL and the sample output, but not the secret scan.
+
 ### Dependency updates
 
 Renovate does not run from a workflow in this repository. It runs

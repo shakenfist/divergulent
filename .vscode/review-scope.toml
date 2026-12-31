@@ -1,0 +1,45 @@
+# Which files are subject to whole-file review (see
+# shakenfist/development docs/code-review-tracking.md). Patterns are
+# fnmatch-style against repo-relative paths; '*' matches across
+# directory separators.
+#
+# The Python and its tests, the shell that builds, signs and publishes
+# the release bundles, the workflows and configuration that decide what
+# CI runs and what gets installed, and the documentation.
+include = [
+    '*.py',
+    '*.sh',
+    '*.md',
+    '*.yml',
+    '*.yaml',
+    '*.json',
+    '*.toml',
+    '*.ini',
+    '*.conf',
+    '*.in',
+    # Each entry silences a secret finding.
+    '.gitleaksignore',
+]
+
+# Named rather than merely left out of include, so that each is a
+# recorded decision.
+exclude = [
+    '.gitignore',           # tool configuration, no behaviour of its own
+    'LICENSE',              # verbatim licence text
+    # Point-in-time records of intended work, not living documentation.
+    'docs/plans/*',
+    # Written daily by the export-repo-config workflow from the GitHub
+    # API; a snapshot of settings, not something a human wrote.
+    '.github/exported-config/*',
+    # Captured third-party data: Debian uploads, patches and API
+    # responses, with their provenance. The READMEs are ours.
+    'divergulent/tests/fixtures/*',
+    '!divergulent/tests/fixtures/*README.md',
+    # Output of the measurement scripts beside them, which are in scope.
+    'tools/*/results-*.json',
+    # Rewritten whole by tools/source-size-ratchet.py --update, so no
+    # mark would survive. Hand edits are one-line diffs reviewed in the
+    # pull request that makes them.
+    'tools/source-size-baseline',
+    'tools/comment-block-baseline',
+]
