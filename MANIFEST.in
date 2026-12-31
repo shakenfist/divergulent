@@ -12,3 +12,8 @@ prune docs/plans
 # suite nothing.
 prune divergulent/tests/fixtures/patches
 prune divergulent/tests/fixtures/uploads
+
+# Review bookkeeping (weAudit marks, scope, generated summary), not something an
+# installer needs.
+prune .vscode
+exclude REVIEWS.md

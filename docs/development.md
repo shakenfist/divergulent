@@ -93,6 +93,15 @@ shakenfist/development. It, `tools/ci-prune-reviews.sh` and
 A pull request that touches only review state skips the checks job,
 CodeQL and the sample output, but not the secret scan.
 
+The workflow pushes straight to `develop`, which the ruleset protects, so
+it needs one-time setup that lives outside the repository: the
+shakenfist-review-marks GitHub App installed here and added as a bypass
+actor on the develop ruleset, and a `review-marks` environment limited
+to the default branch holding `REVIEW_MARKS_APP_KEY` and
+`REVIEW_MARKS_APP_CLIENT_ID`. Without them every run fails red at the
+push step. See `templates/review-tracking/README.md` in
+shakenfist/development.
+
 ### Dependency updates
 
 Renovate does not run from a workflow in this repository. It runs

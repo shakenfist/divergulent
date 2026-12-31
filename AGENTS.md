@@ -18,6 +18,10 @@
 
 ## Conventions
 
+- `tools/ci-prune-reviews.sh`, `tools/review-tracking.sh` and
+  `.github/workflows/prune-reviews.yml` are byte-identical copies of
+  `templates/review-tracking/` in shakenfist/development: never edit them
+  here (see `docs/development.md`).
 - Python ≥ 3.11. Single quotes for strings, double quotes for
   docstrings, lines wrapped at 120 characters, no trailing whitespace.
 - Compare versions only via `divergulent.debversion` (Debian ordering:
