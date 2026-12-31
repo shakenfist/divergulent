@@ -138,6 +138,24 @@ out=$(verify_published tag "${STUB_WORK}/asset" 2>&1)
 check "$?" 1 "a persistent mismatch still fails"
 contains "${out}" "never settled" "reports that the asset never settled"
 
+echo "== verify_published: the propagation budget =="
+# Pins the width of the budget, which is the whole content of the 2026-12-30
+# fix: the cache build went red with the asset still 404 six seconds after a
+# successful upload, inside the 35s that four attempts spent. Five 404s then a
+# good answer needs six attempts, so this fails if anyone narrows it back.
+rm -f "${STUB_WORK}/curl.n"
+stub curl <<'STUB'
+n=$(cat "${STUB_WORK}/curl.n" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "${STUB_WORK}/curl.n"
+if [ "$n" -le 5 ]; then
+    exit 22
+fi
+printf 'HTTP/2 200 \r\nContent-Length: 5\r\n'
+STUB
+verify_published tag "${STUB_WORK}/asset" >/dev/null 2>&1
+check "$?" 0 "a slow-to-propagate asset is waited out, not failed"
+
 echo "== ensure_rolling_release: a 404 versus a blip =="
 stub gh <<'STUB'
 printf 'HTTP/2.0 200 OK\n'
