@@ -283,10 +283,15 @@ class BlindingTestCase(_Fixture, testtools.TestCase):
         again = self._page(self._client(readjudicate=[_ALPHA]), _ALPHA)
 
         for page in (first, again):
-            # The stylesheet is the review UI's, so it names badge classes (risk, reach, claim)
-            # this page never renders, and the script says forEach; the assertions are about what
-            # the page SAYS.
-            shown = re.sub(r'<(style|script)>.*?</\1>', '', page, flags=re.S).lower()
+            # The assertions are about what the page SAYS, so what it cannot be said to say goes
+            # first. The stylesheet is the review UI's, so it names badge classes (risk, reach,
+            # claim) this page never renders, and the script says forEach. The CSRF nonce is 43
+            # random characters, and every REACH_LEVELS value is one or two: 'xl' lands in a
+            # nonce about 4% of the time, which failed this test on 6% of runs before the nonce
+            # was stripped. A secret short enough to occur by chance cannot be made distinctive
+            # here, because it has to be a reach level the renderer would really emit.
+            shown = re.sub(r'<(style|script)>.*?</\1>', '', page, flags=re.S)
+            shown = re.sub(r'<input[^>]+name="csrf_token"[^>]*>', '', shown).lower()
             self.assertIn('char alpha[64]', shown)
             for secret in (level, category, reasoning, provenance, advisory, package, version,
                            patch_name, band, reach_level, 'injection', 'reach', 'claim', 'draft'):
