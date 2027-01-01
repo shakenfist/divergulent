@@ -11,6 +11,10 @@
     "exposure": "RUNS_PR_CODE",
     "reason": "Checks out the full history and runs tools/gitleaks-scan.sh from the branch. gitleaks itself comes from Debian, but the script driving it, its scope and its positive control are the branch's, and the job holds root through the shared apt-install action's sudo."
   },
+  "unit-tests.yml:check_paths": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Runs only dorny/paths-filter, which reads the pull request's changed file list from the API. Nothing from the branch is fetched or executed."
+  },
   "unit-tests.yml:checks": {
     "exposure": "RUNS_PR_CODE",
     "reason": "Checks out the merge ref and runs pre-commit run --all-files against the branch's own .pre-commit-config.yaml, so the branch chooses which hooks run; the tox-flake8 and tox-py3 hooks then execute the branch's tox config and test suite."

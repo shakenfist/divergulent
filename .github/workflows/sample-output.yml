@@ -8,6 +8,11 @@ on:
   pull_request:
     branches:
       - develop
+    # Review state cannot change the result, and no required check depends on it.
+    paths-ignore:
+      - 'REVIEWS.md'
+      - '.vscode/*.weaudit'
+      - '.vscode/*.weaudit-shas.json'
 
 jobs:
   sample:

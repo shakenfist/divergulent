@@ -18,12 +18,48 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Lets a pull request touching only review state skip the checks job.
+  # Skipped at the job level, because a workflow filtered at its trigger
+  # never reports the required checks and so blocks the merge.
+  # .vscode/review-scope.toml is not review state: it decides what is
+  # reviewed at all, so changing it gets the full run. No checkout: the
+  # filter reads the changed files from the API.
+  check_paths:
+    name: "Check paths"
+    runs-on: [self-hosted, static]
+    timeout-minutes: 10
+    permissions:
+      pull-requests: read
+    outputs:
+      non_review_changed: ${{ steps.filter.outputs.non_review || 'true' }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: filter
+        # On every other event the output falls back to 'true', so a
+        # merge queue run always tests the commit about to land.
+        if: github.event_name == 'pull_request'
+        with:
+          # Under the default quantifier, 'some', the bare '**' matches
+          # everything and the exclusions do nothing.
+          predicate-quantifier: 'every'
+          filters: |
+            non_review:
+              - '**'
+              - '!REVIEWS.md'
+              - '!.vscode/*.weaudit'
+              - '!.vscode/*.weaudit-shas.json'
+
   # Named for what it now does rather than what it used to. This job absorbed
   # the unit test run when the two tox steps became `pre-commit run`, so a
   # failure reported under `lint` would be a test failure wearing the wrong
   # label. There is no branch protection referencing the old name.
   checks:
     name: "Sanity checks"
+    needs: [check_paths]
+    # Without !cancelled(), a failed check_paths would skip this job.
+    if: >-
+      !cancelled()
+      && needs.check_paths.outputs.non_review_changed != 'false'
     runs-on: [self-hosted, static]
 
     steps:
@@ -97,14 +133,15 @@ jobs:
   # https://boinkor.net/2023/11/neat-github-actions-patterns-for-github-merge-queues/
   # "Can enqueue" reports on pull requests and "Can merge" on merge
   # queue entries; each is skipped, which GitHub treats as success, on
-  # the other event. Every need must succeed, with no exception for a
-  # skipped job: on both events the checks job always runs, and this
-  # workflow's merge queue run is the one release.yml's CI gate counts.
+  # the other event. "Can enqueue" accepts a skipped checks job, which
+  # is what a review-only pull request has. "Can merge" does not: the
+  # merge queue run is the one release.yml's CI gate counts.
   # The automated reviewer is advisory and deliberately not in needs:
   # it must not be able to block a merge on an API hiccup.
   can-enqueue:
     name: "Can enqueue"
     needs:
+      - check_paths
       - checks
     # always(), not !cancelled(): if the run is cancelled as a
     # whole, this must still run and fail on the cancelled needs.
@@ -119,8 +156,15 @@ jobs:
       - name: Transform outcomes
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          REVIEW_ONLY: ${{ needs.check_paths.outputs.non_review_changed == 'false' }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
         run: |
-          echo "ALL_SUCCESS=$(echo "${NEEDS_JSON}" | jq '. | to_entries | map(.value.result == "success") | all')" >> "${GITHUB_ENV}"
+          # checks may be skipped only when the path filter said this is a
+          # review-only change; a cancelled run also skips it. A failed
+          # check_paths is tolerated when checks passed: the filter fails
+          # open, so its failure cannot hide a skip, and a paths-filter API
+          # hiccup must not block a merge.
+          echo "ALL_SUCCESS=$(echo "${NEEDS_JSON}" | jq --arg review_only "${REVIEW_ONLY}" --arg checks "${CHECKS_RESULT}" '. | to_entries | map(.value.result == "success" or (.key == "checks" and .value.result == "skipped" and $review_only == "true") or (.key == "check_paths" and .value.result == "failure" and $checks == "success")) | all')" >> "${GITHUB_ENV}"
       - name: Check outcomes
         run: |
           [ "${ALL_SUCCESS}" == true ]
@@ -128,6 +172,7 @@ jobs:
   can-merge:
     name: "Can merge"
     needs:
+      - check_paths
       - checks
     # always(), not !cancelled(): if the run is cancelled as a
     # whole, this must still run and fail on the cancelled needs.
