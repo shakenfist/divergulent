@@ -12,10 +12,11 @@ mkdir -p "$(dirname "$output")"
 
 # apt-get indextargets exposes a Sources target only when deb-src is enabled;
 # this is exactly what divergulent's deb_src_available() checks. $(CREATED_BY) is
-# an apt format placeholder, not a shell expansion.
+# an apt format placeholder, not a shell expansion. grep -q exits on the first match, so a
+# pipe here can SIGPIPE apt-get and fail under pipefail; read from a process substitution.
 # shellcheck disable=SC2016
 sources_available() {
-    grep -qx Sources < <(apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null)
+    grep -qx 'Sources' < <(apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null)
 }
 
 # Print every apt source file, for diagnostics when enabling deb-src fails.

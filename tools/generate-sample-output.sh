@@ -29,7 +29,9 @@ header() {
 
 # Tier 2: a small classified sample, only when deb-src indices are present.
 # --classify downloads source packages, so it is bounded with --limit here.
-# $(CREATED_BY) is an apt-get format placeholder, not a shell expansion.
+# $(CREATED_BY) is an apt-get format placeholder, not a shell expansion. grep -q exits on the
+# first match, so a pipe here can SIGPIPE apt-get and fail under pipefail; read from a process
+# substitution.
 # shellcheck disable=SC2016
 if grep -qx 'Sources' < <(apt-get indextargets --format '$(CREATED_BY)' 2>/dev/null); then
     { header 'divergulent score --classify --all --limit 25 (sample)'; \
