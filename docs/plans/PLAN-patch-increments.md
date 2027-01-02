@@ -403,7 +403,8 @@ independent of this plan.
   with a blob hiding among genuine patches is the worse shape, not a lesser
   one, so phase 3 crawls all 154.
 - ~~**What is the right anomaly threshold, and is it per-package or global?**~~ **Settled: declined.** Phase 5 declined the detector in writing; the text below is kept as the question it was.
-    anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
+
+  anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
   that routinely churns 500 lines per upload needs a different bar, and a
   package with only two uploads has no distribution to speak of. Phase 5's
   calibration has to answer this against the census, not against anacron alone.
