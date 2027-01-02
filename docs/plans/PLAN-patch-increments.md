@@ -352,13 +352,15 @@ independent of this plan.
 * Reconstruction failure degrades to *unknown*, never to "no change". A package
   whose orig tarball moved between uploads, or whose patch will not apply, is
   reported as unmeasurable and is not silently scored as quiet.
-* The anomaly observation fires on anacron 2.3-46 and does not fire on the seven
+* **Withdrawn (phase 5 declined the detector; the corpus holds no anacron
+  2.3-46 to fire on).** The anomaly observation fires on anacron 2.3-46 and does not fire on the seven
   benign uploads around it. The eighth upload in that window is the remedial
   2.3-53.1, which changed 1,404 lines and which the baseline above excludes for
   the same reason it excludes the malicious one. A size-only threshold fires on
   it, so it is measured and reported separately rather than counted as a false
   positive.
-* The false-positive rate is measured against the census population before the
+* **Withdrawn, and unmeasurable on this corpus: there are no labels beyond
+  anacron, so only a flag rate exists.** The false-positive rate is measured against the census population before the
   observation is promoted, and stated. A threshold that flags a routine upload
   is not shipped.
 * Nothing in the client's runtime behaviour requires snapshot.debian.org.
@@ -400,8 +402,8 @@ independent of this plan.
   while still reporting which of the two a package is. A healthy-looking count
   with a blob hiding among genuine patches is the worse shape, not a lesser
   one, so phase 3 crawls all 154.
-- **What is the right anomaly threshold, and is it per-package or global?**
-  anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
+- ~~**What is the right anomaly threshold, and is it per-package or global?**~~ **Settled: declined.** Phase 5 declined the detector in writing; the text below is kept as the question it was.
+    anacron's baseline is median 0 / max 40, which makes 1,688 obvious. A package
   that routinely churns 500 lines per upload needs a different bar, and a
   package with only two uploads has no distribution to speak of. Phase 5's
   calibration has to answer this against the census, not against anacron alone.

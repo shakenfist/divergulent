@@ -40,7 +40,7 @@ one makes a different phase worth building. Every number here was measured
 by the survey and the decisive ones were re-measured by the management
 session.
 
-**1. The gate's evidence is split, not clean.** The plan's gate (`:278-283`)
+**1. The gate's evidence is split, not clean.** The plan's gate (the **Phase 5 is explicitly gated** paragraph)
 asks whether these packages are "being reviewed at all" and prescribes
 declining phase 5 if not. The machine tiers are alive: 61,430 live
 heuristic and 28,555 live LLM decisions, both with rows written on
@@ -112,7 +112,7 @@ next reader does not trip over them:
   a merely large upload, and it is the strongest argument against a
   threshold rule.
 - The master plan called the `maintenance-health` branch unpushed
-  (`:493-498`); `origin/maintenance-health` exists, though it is still not
+  (the PLAN-maintenance-health note under Related work); `origin/maintenance-health` exists, though it is still not
   in `develop`.
 
 ## Decisions
@@ -122,9 +122,14 @@ next reader does not trip over them:
    bump, no migration. Phase 4 ruled a schema change out and the data turned
    out not to need one.
 
-2. **An index on `observation (kind)` is created idempotently when a ledger
-   is opened**, following the precedent `ensure_note_table` already sets
-   (`ledger.py:362`) for DDL that an older ledger gains without a rebuild.
+2. **An index on `observation (kind)` is created idempotently on write-side
+   paths only**: `create_schema`, beside `ensure_note_table`
+   (`ledger.py:359`), and the two review front-ends' startup, as
+   `review_web.py:505` does for notes. It is not created from `open_ledger`,
+   which read-only commands (`export`, `bundle`, `report`, `status`) use and
+   where DDL would take a write lock, fail on a locked or read-only ledger,
+   and build the index over 803,239 rows inside whichever command ran first.
+   The reader must work without the index, falling back to a scan.
    Without it the new reader scans 803,239 rows. This is the one change in
    this phase that touches every ledger, which is why it is a decision and
    not an implementation detail.
@@ -145,8 +150,8 @@ next reader does not trip over them:
    A plan that records why it did not build something is worth more than one
    that quietly drops it.
 
-5. **Recording into the real ledger is a gated step that only runs on an
-   explicit yes from Mikal**, and only when no other session is writing to
+5. **Recording into the real ledger is a gated step** (approved 2026-12-29,
+   see Execution notes; the second condition still stands), and only when no other session is writing to
    it. The ledger is 450 MB of shared curation state; `divergulent-classify
    record` was observed running during the survey. The recorder is already
    proven idempotent against throwaway ledgers from phase 4, and it appends
@@ -174,10 +179,10 @@ next reader does not trip over them:
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 5a | medium | sonnet | none | Add the index and the package-keyed reader. In `divergulent/classify/ledger.py`, add `ensure_observation_kind_index(conn)` following `ensure_note_table` (`:362`) exactly — `CREATE INDEX IF NOT EXISTS idx_observation_kind ON observation (kind)`, called from `create_ledger` and from `open_ledger` so an existing ledger gains it without a rebuild; it must be idempotent and must not alter `LEDGER_SCHEMA_VERSION`. In `divergulent/classify/increment.py`, add a reader that returns every live increment for a source package, newest first, built from the `detail` fields `detail_for` already writes (`source_package`, `from_version`, `to_version`, `added`, `removed`, `changed`, `binary_files`, `max_lines`, `truncated`); filter on `kind` and `observed_by` together with `superseded_at IS NULL`, exactly as `live_increment_for` does, and deliberately NOT on `rule_version`. Add a summary type carrying the count, median, max and this upload's rank, computed over `changed`. Do not change `live_increment_for`, `detail_for`, `INCREMENT_VERSION` or any version constant. Tests: a package with no increments, one, several, one with a superseded row, one whose detail is unparseable (`detail_fields` returns `{}` and the row must be skipped, not crash), and that the index exists after `create_ledger` and after opening a ledger built without it. Mutation-test every guard and report the script path. |
-| 5b | high | opus | none | Show the package's distribution where its blob is reviewed. Extend `divergulent/classify/review.py` and `review_web.py` to render, beside the increment phase 4 already shows, the package's own increment history from 5a's reader: how many uploads were measured, the median and largest `changed`, and where this upload sits. Read phase 4's `_format_increment` in `review.py` and `_diff_render_args`/`REVIEW_TEMPLATE` in `review_web.py` and follow their shape. Hard constraints, each with a test: a package with no recorded history renders **byte-identically** to today, as phase 4's `test_a_fingerprint_with_no_increment_renders_as_it_did_before` asserts for the increment itself; no threshold, no flag, no colour or badge implying a verdict, and no change to any comparison or sort key; `triage_driver.py` and `reviewability.py` stay untouched. Both files are at their source-size baseline — `tools/source-size-baseline` holds 1790 and 1530 — so raise those baselines to the true new counts and put new tests in `divergulent/tests/test_increment.py`, borrowing `ReviewFixture` and `ReviewWebFixture` as phase 4 did, NOT in `test_review.py` or `test_review_web.py`, which are themselves baselined. Mutation-test and report. |
-| 5c | medium | sonnet | none | Teach the recorder to assert before it writes. In `tools/increments/record.py`, refuse to run unless `INCREMENT_VERSION == 1` (decision 6) and report the assertion in the summary; add a `--require-empty` flag that refuses a ledger already holding increment observations, so the first real run cannot be a second real run by accident. Extend `tools/increments/README.md` and `docs/increment-observation.md` with what a run against the real ledger does and does not change, and correct the README line that still says a binary-only change reads as `empty-increment` if phase 4's fix did not reach every copy. Do not change the recording logic, the skip reasons or the idempotence key. Tests for both refusals. |
-| 5d | — | — | — | **Gated on Mikal's explicit yes (decision 5).** The management session, not a sub-agent, runs the recorder against the real ledger: `tools/increments/record.py --require-empty`, with no `--limit`, having first confirmed no other session is writing and taken a note of `select count(*) from observation`. Record the before and after counts, the recorded total, every skip reason, and the evidence bytes in this plan's execution notes. If anything other than 393 is recorded, stop and report rather than investigating by writing more. |
+| 5a | medium | sonnet | none | Add the index and the package-keyed reader. In `divergulent/classify/ledger.py`, add `ensure_observation_kind_index(conn)` following `ensure_note_table` (`:362`) exactly — `CREATE INDEX IF NOT EXISTS idx_observation_kind ON observation (kind)`, called from `create_schema` (beside `ensure_note_table`) and from the startup of both review front-ends, and NOT from `open_ledger`; it must be idempotent, must swallow `sqlite3.OperationalError` (locked or read-only) so the reader falls back to an unindexed scan and must not alter `LEDGER_SCHEMA_VERSION`. In `divergulent/classify/increment.py`, add a reader that returns every live increment for a source package, ordered by `to_version` descending through `divergulent.debversion` (never string comparison; tie-break `observed_at` then `id`), built from the `detail` fields `detail_for` already writes (`source_package`, `from_version`, `to_version`, `added`, `removed`, `changed`, `binary_files`, `max_lines`, `truncated`); filter on `kind` and `observed_by` together with `superseded_at IS NULL`, exactly as `live_increment_for` does, and deliberately NOT on `rule_version`. Add a summary type carrying the count, median, max and this upload's rank, computed over `changed`. Do not change `live_increment_for`, `detail_for`, `INCREMENT_VERSION` or any version constant. Tests: a package with no increments, one, several, one with a superseded row, one whose detail is unparseable (`detail_fields` returns `{}` and the row must be skipped, not crash), a version set containing an epoch, a `~` pre-release and `2.3-46` versus `2.3-5`, that the index exists after `create_schema` and after a front-end starts on a ledger built without it, and that a locked or read-only ledger still opens and the reader still answers. Mutation-test every guard and report the script path. |
+| 5b | high | opus | none | Show the package's distribution where its blob is reviewed. Extend `divergulent/classify/review.py` and `review_web.py` to render, beside the increment phase 4 already shows, the package's own increment history from 5a's reader: how many uploads were measured, the median and largest `changed`, and where this upload sits. The rendering must name the population it summarises ("N recorded increments of M measured upload pairs; uploads that changed no upstream text, moved their orig tarball, or left the blob unchanged are not counted"), asserted by a test. Read phase 4's `_format_increment` in `review.py` and `_diff_render_args`/`REVIEW_TEMPLATE` in `review_web.py` and follow their shape. Hard constraints, each with a test: a package with no recorded history renders **byte-identically** to today, as phase 4's `test_a_fingerprint_with_no_increment_renders_as_it_did_before` asserts for the increment itself; no threshold, no flag, no colour or badge implying a verdict, and no change to any comparison or sort key; `triage_driver.py` and `reviewability.py` stay untouched. Both files are at their source-size baseline — `tools/source-size-baseline` holds 1790 and 1530 — so report both line counts; raise an entry only if the file actually crosses entry+5% (`HEADROOM_PERCENT`), and then to the new count plus a little, not the exact count. Put new tests in `divergulent/tests/test_increment.py`, borrowing `ReviewFixture` and `ReviewWebFixture` as phase 4 did, NOT in `test_review.py` or `test_review_web.py`, which are themselves baselined. Mutation-test and report. |
+| 5c | medium | sonnet | none | Teach the recorder to assert before it writes. In `tools/increments/record.py`, refuse to run unless `INCREMENT_VERSION == 1` (decision 6) and report the assertion in the summary; add a `--require-empty` flag that refuses a ledger already holding increment observations, so the first real run cannot be a second real run by accident. Extend `tools/increments/README.md` and `docs/increment-observation.md` with what a run against the real ledger does and does not change. The `empty-increment` skip is accurate for a binary-only change (`record.py:280-281`); if anything is wanted, add a half-sentence to the README table noting that a binary-only upload did change something. Document what to do after a partial live run: re-run without `--require-empty` and expect `already-recorded` skips, recording before/after counts. Do not change the recording logic, the skip reasons or the idempotence key. Tests for both refusals. |
+| 5d | — | — | — | **Approved 2026-12-29 (decision 5, Execution notes); still needs no concurrent writer.** The management session, not a sub-agent, runs the recorder against the real ledger: `tools/increments/record.py --require-empty`, with no `--limit`, having first confirmed no other session is writing and taken a note of `select count(*) from observation`. Record the before and after counts, the recorded total, every skip reason, and the evidence bytes in this plan's execution notes. If anything other than 393 is recorded, stop and report rather than investigating by writing more. |
 | 5e | medium | sonnet | none | Document and decline. Write the declination of the anomaly detector into `docs/plans/PLAN-patch-increments.md` — finding 3's numbers, the 5× figure, and why a 22% flag rate into a surface with 23 reachable rows is a cost rather than a control. Update `docs/increment-observation.md` with the release-snapshot-versus-upload-history finding, since it is the fact a reader most needs and it is currently written nowhere. Check `ARCHITECTURE.md` needs only the reader and index, and touch `AGENTS.md` only if a convention changed. Every `file:line` and every count must match the tree and this plan's execution notes; verify each rather than copying it. |
 
 5a before 5b, since 5b consumes 5a's reader. 5c before 5d. 5e last, so it
@@ -196,8 +201,10 @@ other.
   row count before and after. There is no rollback beyond deleting rows by
   `kind` and `observed_by`, which is why the assertion comes first.
 
-- **The index creation touches every ledger that is opened.** A bad DDL
-  statement would affect the live ledger and every reviewer's copy.
+- **The index creation touches the live ledger.** A bad DDL statement would
+  affect it and every reviewer's copy, and a write-side DDL can meet a locked
+  or read-only ledger, which is why it is kept off `open_ledger` and must
+  tolerate failure.
   *Mitigation:* `CREATE INDEX IF NOT EXISTS` on an existing column, which
   adds no column and changes no row; the precedent is `ensure_note_table`;
   a test opens a ledger built without the index and asserts it appears. The
@@ -230,12 +237,12 @@ Each item is falsifiable and the command is given where one settles it. Run
 every one and report it as passed, failed or unchecked.
 
 1. `divergulent/classify/ledger.py` defines `ensure_observation_kind_index`,
-   `create_ledger` and `open_ledger` both call it, and
+   `create_schema` and both review front-ends' startup call it, `open_ledger` does not, and
    `LEDGER_SCHEMA_VERSION` is unchanged:
-   `git diff $(git merge-base develop HEAD)..HEAD -- divergulent/classify/ledger.py | grep -c 'LEDGER_SCHEMA_VERSION'` is 0.
-2. A ledger built without the index gains it on open, asserted by a test
-   that creates the table by hand and opens it.
-3. The package-keyed reader returns rows newest first, skips a row whose
+   `! git diff $(git merge-base develop HEAD)..HEAD -- divergulent/classify/ledger.py | grep -q 'LEDGER_SCHEMA_VERSION'` exits 0.
+2. A ledger built without the index gains it when a front-end starts, and a
+   locked or read-only ledger still opens, each asserted by a test.
+3. The package-keyed reader returns rows in `debversion` order of `to_version`, skips a row whose
    `detail` will not parse, ignores `rule_version`, and honours
    `superseded_at`. One test per clause.
 4. A fingerprint whose package has no recorded increment history renders
@@ -246,9 +253,8 @@ every one and report it as passed, failed or unchecked.
    `divergulent/classify/triage_driver.py` nor
    `divergulent/classify/reviewability.py`, and no comparison function is
    added to `review.py` or `review_web.py`.
-6. `tools/source-size-baseline` matches `wc -l` exactly for every file it
-   names: `python3 -I tools/source-size-ratchet.py` exits 0, and
-   `test_review.py` and `test_review_web.py` are untouched by this branch.
+6. `python3 -I tools/source-size-ratchet.py` exits 0, and `test_review.py`
+   and `test_review_web.py` are untouched by this branch.
 7. No client-visible change: the branch touches none of
    `classify/classification_bundle.py`, `classify/export.py`, and changes
    none of `LEDGER_SCHEMA_VERSION`, `CATEGORY_ENUM_VERSION`,
@@ -258,13 +264,15 @@ every one and report it as passed, failed or unchecked.
    `--require-empty` refuses a ledger already holding increment rows. One
    test each.
 9. **After 5d:** the real ledger holds exactly 393 live increment
-   observations, `select count(*) from observation where kind='increment'`
+   observations, `select count(*) from observation where kind='increment' and observed_by='increment-crawl' and superseded_at is null`
    returns 393, and the observation row count rose by exactly 393 from the
    figure recorded before the run.
-10. **After 5d:** at least 50 of the 156 census blob fingerprints resolve to
-    a package with a visible increment history through the new reader. The
-    survey measured 57 reachable; this criterion allows for the corpus
-    moving under the phase.
+10. **After 5d:** two figures, the second predicted in the execution notes
+    before 5d so it is falsifiable: (a) how many of the 121 packages with
+    recorded increments render a history through the new reader, and (b) how
+    many of the 156 census blob fingerprints resolve to such a package. The
+    survey's 57 is the fingerprint-keyed measure this phase exists to get
+    away from, so it is not the bar.
 11. The anomaly detector's declination is in `docs/plans/PLAN-patch-increments.md`
     with its measured flag rate and the 5× anacron figure, and the phase 5
     row no longer promises a detector.
@@ -316,7 +324,7 @@ themselves against a package the ledger does hold.
 
 ## Back brief
 
-To be answered before 5a starts:
+Answered before 5a started (see Execution notes):
 
 1. **The live write (5d).** It is the one step that cannot be undone by
    dropping a branch, and decision 5 gates it. Confirm when it may run, and
