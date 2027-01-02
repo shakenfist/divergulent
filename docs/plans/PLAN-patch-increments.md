@@ -352,17 +352,17 @@ independent of this plan.
 * Reconstruction failure degrades to *unknown*, never to "no change". A package
   whose orig tarball moved between uploads, or whose patch will not apply, is
   reported as unmeasurable and is not silently scored as quiet.
-* **Withdrawn (phase 5 declined the detector; the corpus holds no anacron
-  2.3-46 to fire on).** The anomaly observation fires on anacron 2.3-46 and does not fire on the seven
-  benign uploads around it. The eighth upload in that window is the remedial
-  2.3-53.1, which changed 1,404 lines and which the baseline above excludes for
-  the same reason it excludes the malicious one. A size-only threshold fires on
-  it, so it is measured and reported separately rather than counted as a false
-  positive.
-* **Withdrawn, and unmeasurable on this corpus: there are no labels beyond
-  anacron, so only a flag rate exists.** The false-positive rate is measured against the census population before the
-  observation is promoted, and stated. A threshold that flags a routine upload
-  is not shipped.
+* ~~The anomaly observation fires on anacron 2.3-46 and does not fire on the
+  seven benign uploads around it. The eighth upload in that window is the
+  remedial 2.3-53.1, which changed 1,404 lines and which the baseline above
+  excludes for the same reason it excludes the malicious one. A size-only
+  threshold fires on it, so it is measured and reported separately rather than
+  counted as a false positive.~~ Withdrawn: phase 5 declined the detector, and
+  the corpus holds no anacron 2.3-46 to fire on.
+* ~~The false-positive rate is measured against the census population before
+  the observation is promoted, and stated. A threshold that flags a routine
+  upload is not shipped.~~ Withdrawn, and unmeasurable on this corpus: there
+  are no labels beyond anacron, so only a flag rate exists.
 * Nothing in the client's runtime behaviour requires snapshot.debian.org.
 * All fetching goes through `HttpClient`. There is no shared per-host interval
   table (see *Prerequisites*): snapshot.debian.org already receives the 1 req/s
